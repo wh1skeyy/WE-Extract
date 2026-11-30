@@ -37,6 +37,12 @@ Windows:
 run.bat
 ```
 
+macOS/Linux:
+
+```bash
+./run.sh
+```
+
 Or directly:
 
 ```bash
@@ -70,6 +76,7 @@ The server binds `127.0.0.1:8751` and retries up to `127.0.0.1:8762` if ports ar
 ```text
 WE-Extract/
   run.bat                  # Windows launcher
+  run.sh                   # macOS/Linux launcher
   README.md
   scripts/
     we_extract.py          # HTTP server, scan/extract/jobs/config/static API
@@ -169,7 +176,7 @@ Environment variables:
 
 1. **Clone/download** the repository.
 2. Make sure **Python 3.9+** is installed and available as `python`.
-3. Run `python scripts/we_extract.py` (or `run.bat` on Windows).
+3. Run `python scripts/we_extract.py` (or `run.bat` on Windows, `./run.sh` on macOS/Linux).
 4. Open the printed local URL if the browser does not open automatically.
 5. Point the app at your Steam library / Wallpaper Engine folders and scan.
 6. Optional: install ffmpeg and set its path if you want REMUX/TRANSCODE.
@@ -210,7 +217,6 @@ The following issues were identified during a full review. Some core safety/UX f
 ### Low priority / cleanup
 
 - Remove generated artifacts from source distributions (`__pycache__`, logs, sample recordings, screenshots).
-- Add `run.sh` for macOS/Linux parity.
 - Add automated tests for scan classification, range parsing, config normalization, and WebM patching.
 - Consider packaging (PyInstaller/zipapp) for non-technical users.
 
