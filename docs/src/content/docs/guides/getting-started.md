@@ -54,9 +54,8 @@ By default the server binds to `127.0.0.1` and tries ports `8751`-`8762`. Use `-
 
 ## Configuration
 
-WE-Extract stores local config at `~/.we_extract_config.json` by default. The config includes Steam paths, output directory, ffmpeg path, and record defaults.
+WE-Extract stores local config at `~/.we_extract_config.json` in your home directory. The config includes Steam paths, output directory, ffmpeg path, and record defaults.
 
-Environment variables:
+Environment variable:
 
-- `WE_EXTRACT_CONFIG` - override config file path.
 - `WE_CHROME_PATH` - override Chrome/Chromium path for Record mode.

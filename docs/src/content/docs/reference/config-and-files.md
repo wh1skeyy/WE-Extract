@@ -5,9 +5,7 @@ description: Key paths, config fields, and repository layout.
 
 ## Runtime config
 
-Default config file: `~/.we_extract_config.json`
-
-Override path with `WE_EXTRACT_CONFIG`.
+Default config file: `~/.we_extract_config.json` (in the user home directory).
 
 Important keys:
 
