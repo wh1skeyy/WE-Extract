@@ -1259,6 +1259,26 @@ class Handler(BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
+    def _send_file(self, target: Path, content_type: str) -> None:
+        size = target.stat().st_size
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(size))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        try:
+            with target.open("rb") as fh:
+                while True:
+                    chunk = fh.read(64 * 1024)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def json(self, payload: Any, status: int = 200) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self._send(status, body, "application/json; charset=utf-8")
@@ -1321,7 +1341,7 @@ class Handler(BaseHTTPRequestHandler):
                          ".woff": "font/woff", ".woff2": "font/woff2",
                          ".ttf": "font/ttf"}.get(target.suffix.lower(),
                                                                          "application/octet-stream")
-                return self._send(200, target.read_bytes(), ctype)
+                return self._send_file(target, ctype)
             return self.json({"error": "not found"}, 404)
         except Exception as exc:
             log(f"GET {path} failed: {exc}\n{traceback.format_exc()}")

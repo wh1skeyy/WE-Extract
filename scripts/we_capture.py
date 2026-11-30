@@ -341,15 +341,22 @@ def make_static_handler(root: Path):
                 if not target.is_file():
                     self.send_error(404)
                     return
-                body = target.read_bytes()
+                size = target.stat().st_size
                 ctype = MIME_TYPES.get(target.suffix.lower(), "application/octet-stream")
                 self.send_response(200)
                 self.send_header("Content-Type", ctype)
-                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Content-Length", str(size))
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
-                self.wfile.write(body)
+                if self.command == "HEAD":
+                    return
+                with target.open("rb") as fh:
+                    while True:
+                        chunk = fh.read(64 * 1024)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
             except (BrokenPipeError, ConnectionResetError):
                 pass
             except Exception:
