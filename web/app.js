@@ -772,25 +772,31 @@ function renderResults() {
   empty.hidden = !(hasAny === false || noMatches);
   grid.hidden = !hasAny || noMatches;
 
-  grid.replaceChildren();
-  list.forEach((item, index) => grid.appendChild(buildCard(item, index)));
+  const fragment = document.createDocumentFragment();
+  list.forEach((item, index) => fragment.appendChild(buildCard(item, index)));
+  grid.replaceChildren(fragment);
 
   updateSelectionCounts();
 }
 
 /** Update summary counts and the state of selection-related buttons. */
 function updateSelectionCounts() {
-  const total = state.items.length;
-  const video = state.items.filter((item) => item.type === 'video').length;
-  const scene = state.items.filter((item) => item.type === 'scene').length;
-  $('summary-total').textContent = String(total);
+  let video = 0;
+  let scene = 0;
+  let recordable = 0;
+  for (const item of state.items) {
+    if (item.type === 'video') video += 1;
+    else if (item.type === 'scene') scene += 1;
+    if (state.selected.has(item.id) && item.recordCapable) recordable += 1;
+  }
+
+  $('summary-total').textContent = String(state.items.length);
   $('summary-video').textContent = String(video);
   $('summary-scene').textContent = String(scene);
   $('summary-selected').textContent = String(state.selected.size);
   $('extract-count').textContent = `[QUEUE // ${state.selected.size} SELECTED]`;
   $('extract-btn').disabled = state.selected.size === 0 || state.jobActive;
 
-  const recordable = state.items.filter((item) => state.selected.has(item.id) && item.recordCapable).length;
   const recordBtn = $('record-btn');
   recordBtn.disabled = recordable === 0 || state.jobActive;
   recordBtn.textContent = `RECORD SELECTED [${recordable}] →`;
