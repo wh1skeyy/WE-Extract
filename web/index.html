@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>WE // EXTRACT — Wallpaper Engine Video Extractor</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230a0a0a'/%3E%3Cpath d='M11 8l14 8-14 8z' fill='%23f9f9f9'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <span class="page-corner page-corner--tl" aria-hidden="true">[WE-EXTRACT // LOCAL]</span>
+  <span class="page-corner page-corner--tr" aria-hidden="true">[MONOSPACE // EDITION]</span>
+  <span class="page-corner page-corner--bl" aria-hidden="true">[SCAN → PREVIEW → EXTRACT]</span>
+  <span class="page-corner page-corner--br" aria-hidden="true">[NO UPLOAD // OFFLINE]</span>
+
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">▶</span>
+        <div class="brand-copy">
+          <h1>Wallpaper Engine Video Extractor</h1>
+          <p class="subtitle">[LOCAL DESK // VIDEO INGESTION] SCAN, PREVIEW AND EXTRACT — NOTHING LEAVES THIS MACHINE.</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span id="ffmpeg-badge" class="badge badge--danger"><span class="dot" aria-hidden="true"></span>ffmpeg: checking…</span>
+        <span id="libraries-badge" class="badge badge--neutral"><span class="dot" aria-hidden="true"></span>0 libraries</span>
+        <span id="version-badge" class="badge badge--ghost" hidden></span>
+        <button id="help-btn" class="icon-btn" type="button" aria-label="Help and usage notes" title="Help">?</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <aside class="panel controls glass" aria-label="Scanner and extraction controls">
+        <div class="rail-meta"><span>[CONTROL // RAIL]</span><span>[01—06]</span></div>
+
+        <details class="control-section" open>
+          <summary class="section-head">
+            <h2><span class="section-number">01 //</span> SOURCES</h2>
+            <span class="section-hint">[STEAM // LIBRARIES]</span>
+            <span class="section-caret" aria-hidden="true">−</span>
+          </summary>
+          <div class="section-body">
+            <div id="sources-list" class="sources-list" role="group" aria-label="Steam library paths">
+              <p class="muted small">Loading detected paths…</p>
+            </div>
+            <div class="inline-form">
+              <label class="sr-only" for="custom-path-input">Custom library folder path</label>
+              <input id="custom-path-input" class="input input--path" type="text" placeholder="ADD A LIBRARY PATH…" autocomplete="off" spellcheck="false">
+              <button id="custom-path-browse-btn" class="button" type="button" title="Open a native folder picker for a Steam library folder">BROWSE</button>
+            </div>
+            <button id="add-path-btn" class="button button--primary button--block" type="button">ADD PATH →</button>
+            <p class="sub-label">[SCAN INCLUDES]</p>
+            <div class="toggle-stack">
+              <label class="toggle-row">
+                <input id="opt-workshop" class="switch-input" type="checkbox" checked>
+                <span class="switch-track" aria-hidden="true"></span>
+                <span class="toggle-label">WORKSHOP WALLPAPERS</span>
+              </label>
+              <label class="toggle-row">
+                <input id="opt-myprojects" class="switch-input" type="checkbox" checked>
+                <span class="switch-track" aria-hidden="true"></span>
+                <span class="toggle-label">MYPROJECTS / LOCAL</span>
+              </label>
+              <label class="toggle-row">
+                <input id="opt-packed" class="switch-input" type="checkbox" checked>
+                <span class="switch-track" aria-hidden="true"></span>
+                <span class="toggle-label">PACKED VIDEOS [.PKG / .TEX / .MPKG]</span>
+              </label>
+            </div>
+            <button id="scan-btn" class="button button--primary button--block button--action" type="button">SCAN WALLPAPERS →</button>
+          </div>
+        </details>
+
+        <details class="control-section" open>
+          <summary class="section-head">
+            <h2><span class="section-number">02 //</span> OUTPUT</h2>
+            <span class="section-hint">[DESTINATION]</span>
+            <span class="section-caret" aria-hidden="true">−</span>
+          </summary>
+          <div class="section-body">
+            <div class="inline-form">
+              <label class="sr-only" for="output-dir-input">Output folder</label>
+              <input id="output-dir-input" class="input input--path" type="text" placeholder="E:\Videos" autocomplete="off" spellcheck="false">
+              <button id="browse-btn" class="button" type="button" title="Open a native folder picker for the output folder">BROWSE</button>
+            </div>
+            <p id="output-hint" class="hint">Leave empty to write next to each source video. A full Windows path also works.</p>
+          </div>
+        </details>
+
+        <details class="control-section" open>
+          <summary class="section-head">
+            <h2><span class="section-number">03 //</span> MODE</h2>
+            <span class="section-hint">[DELIVERY]</span>
+            <span class="section-caret" aria-hidden="true">−</span>
+          </summary>
+          <div class="section-body">
+            <div class="segmented" role="group" aria-label="Extraction mode">
+              <label class="mode-option">
+                <input id="mode-copy" type="radio" name="extract-mode" value="copy|none" checked>
+                <span>COPY</span>
+              </label>
+              <label class="mode-option">
+                <input id="mode-remux" type="radio" name="extract-mode" value="convert|remux">
+                <span>REMUX</span>
+              </label>
+              <label class="mode-option">
+                <input id="mode-transcode" type="radio" name="extract-mode" value="convert|transcode">
+                <span>TRANSCODE</span>
+              </label>
+              <label class="mode-option">
+                <input id="mode-packed" type="radio" name="extract-mode" value="packed|none">
+                <span>PACKED</span>
+              </label>
+            </div>
+            <p id="ffmpeg-hint" class="hint" hidden>[FFMPEG // MISSING — CONVERSION DISABLED]</p>
+          </div>
+        </details>
+
+        <details class="control-section" open>
+          <summary class="section-head">
+            <h2><span class="section-number">04 //</span> OPTIONS</h2>
+            <span class="section-hint">[FILE HANDLING]</span>
+            <span class="section-caret" aria-hidden="true">−</span>
+          </summary>
+          <div class="section-body">
+            <div class="toggle-stack">
+              <label class="toggle-row">
+                <input id="opt-overwrite" class="switch-input" type="checkbox">
+                <span class="switch-track" aria-hidden="true"></span>
+                <span class="toggle-label">OVERWRITE EXISTING FILES</span>
+              </label>
+              <label class="toggle-row">
+                <input id="opt-rename" class="switch-input" type="checkbox" checked>
+                <span class="switch-track" aria-hidden="true"></span>
+                <span class="toggle-label">AUTO-RENAME COLLISIONS</span>
+              </label>
+              <label class="toggle-row">
+                <input id="opt-dedupe" class="switch-input" type="checkbox" checked>
+                <span class="switch-track" aria-hidden="true"></span>
+                <span class="toggle-label">DEDUPE BY CONTENT HASH</span>
+              </label>
+            </div>
+            <button id="extract-btn" class="button button--primary button--block button--action" type="button" disabled>EXTRACT SELECTED [0] →</button>
+            <p id="extract-count" class="hint">[QUEUE // 0 SELECTED]</p>
+          </div>
+        </details>
+
+        <details class="control-section">
+          <summary class="section-head">
+            <h2><span class="section-number">05 //</span> FFMPEG</h2>
+            <span class="section-hint">[RUNTIME]</span>
+            <span class="section-caret" aria-hidden="true">+</span>
+          </summary>
+          <div class="section-body">
+            <div class="inline-form">
+              <label class="sr-only" for="ffmpeg-path-input">ffmpeg executable path</label>
+              <input id="ffmpeg-path-input" class="input input--path" type="text" placeholder="PATH TO ffmpeg.exe" autocomplete="off" spellcheck="false">
+            </div>
+            <p id="ffmpeg-version" class="hint">[FFMPEG // CHECKING]</p>
+            <button id="ffmpeg-use-btn" class="button button--block" type="button">USE PATH →</button>
+            <button id="ffmpeg-install-btn" class="button button--block" type="button">AUTO-INSTALL →</button>
+          </div>
+        </details>
+        <details class="control-section">
+          <summary class="section-head">
+            <h2><span class="section-number">06 //</span> RECORD</h2>
+            <span class="section-hint">[WEB WALLPAPERS]</span>
+            <span class="section-caret" aria-hidden="true">+</span>
+          </summary>
+          <div class="section-body">
+            <p class="hint">Renders a web wallpaper in Chrome and saves a video-only WebM. No ffmpeg needed.</p>
+            <div class="field-grid">
+              <label class="field">
+                <span class="field-label">DURATION (S)</span>
+                <input id="record-duration" class="input" type="number" min="1" max="600" step="1" value="15">
+              </label>
+              <label class="field">
+                <span class="field-label">FPS</span>
+                <input id="record-fps" class="input" type="number" min="1" max="60" step="1" value="30">
+              </label>
+              <label class="field">
+                <span class="field-label">BITRATE (MBPS)</span>
+                <input id="record-bitrate" class="input" type="number" min="1" max="80" step="1" value="8">
+              </label>
+              <label class="field">
+                <span class="field-label">START DELAY (S)</span>
+                <input id="record-delay" class="input" type="number" min="0" max="120" step="1" value="2">
+              </label>
+            </div>
+            <p id="record-hint" class="hint">[CHROME // CHECKING]</p>
+            <button id="record-btn" class="button button--primary button--block button--action" type="button" disabled>RECORD SELECTED [0] →</button>
+          </div>
+        </details>
+      </aside>
+
+      <section class="panel results glass" aria-label="Wallpaper results">
+        <div class="results-head">
+          <div>
+            <p class="results-kicker">[RESULT // SET]</p>
+            <h2 class="results-title">SELECT // WALLPAPERS</h2>
+          </div>
+          <div class="results-head__meta">
+            <span>[SCOPE // ALL]</span>
+            <span>[ORDER // A→Z]</span>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <div class="toolbar-row">
+            <div class="search-wrap">
+              <label class="sr-only" for="search-input">Search wallpapers</label>
+              <input id="search-input" class="input" type="search" placeholder="SEARCH TITLE OR PATH…" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="select-wrap">
+              <label class="sr-only" for="sort-select">Sort order</label>
+              <select id="sort-select" class="select">
+                <option value="title">TITLE A→Z</option>
+                <option value="type">TYPE</option>
+                <option value="path">PATH</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="toolbar-row toolbar-row--secondary">
+            <div id="type-chips" class="chips" role="group" aria-label="Filter by wallpaper type">
+              <button class="chip is-active" type="button" data-type="all">ALL</button>
+              <button class="chip" type="button" data-type="video">VIDEO</button>
+              <button class="chip" type="button" data-type="scene">SCENE</button>
+              <button class="chip" type="button" data-type="web">WEB</button>
+              <button class="chip" type="button" data-type="app">APP</button>
+            </div>
+            <div class="summary">
+              <span>TOTAL <strong id="summary-total">0</strong></span>
+              <span>VIDEO <strong id="summary-video">0</strong></span>
+              <span>SCENE <strong id="summary-scene">0</strong></span>
+              <span>SELECTED <strong id="summary-selected">0</strong></span>
+            </div>
+          </div>
+
+          <div class="toolbar-row summary-actions">
+            <button id="select-visible-btn" class="button" type="button">SELECT VISIBLE →</button>
+            <button id="clear-selection-btn" class="button" type="button">CLEAR SELECTION</button>
+          </div>
+        </div>
+
+        <div id="wallpaper-grid" class="wallpaper-grid"></div>
+        <div id="empty-state" class="empty-state" hidden>
+          <strong>NO MATCHES</strong>
+          <span>[ADJUST FILTERS // OR RUN A NEW SCAN]</span>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="job-overlay" class="overlay" hidden>
+    <section class="modal job-modal" role="dialog" aria-modal="true" aria-labelledby="job-title">
+      <div class="modal-head">
+        <div>
+          <p class="modal-kicker">[PROCESS // JOB]</p>
+          <h2 id="job-title">Extracting…</h2>
+          <p id="job-message" class="muted small">Preparing…</p>
+        </div>
+        <span id="job-state-pill" class="job-pill">[RUNNING]</span>
+      </div>
+      <div class="modal-body">
+        <div id="job-progress-track" class="job-progress-track" role="progressbar" aria-label="Job progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="job-progress-bar" class="job-progress-bar"></div></div>
+        <p id="job-progress-text" class="job-progress-text" aria-live="polite">0 / 0</p>
+        <pre id="job-log" class="job-log"></pre>
+        <pre id="job-result" class="error-box" hidden></pre>
+      </div>
+      <div class="modal-foot"><button id="job-close-btn" class="button button--primary" type="button">CLOSE [×]</button></div>
+    </section>
+  </div>
+
+  <div id="help-modal" class="overlay" hidden>
+    <section class="modal help-modal" role="dialog" aria-modal="true" aria-labelledby="help-title">
+      <div class="modal-head">
+        <div>
+          <p class="modal-kicker">[HELP // USAGE]</p>
+          <h2 id="help-title">HOW IT WORKS</h2>
+        </div>
+        <button id="help-close-btn" class="icon-btn" type="button" aria-label="Close help">×</button>
+      </div>
+      <div class="modal-body">
+        <ol class="modal-list">
+          <li><strong>[01 // SOURCE]</strong> <span>Detected Steam libraries are listed in the control rail. Tick the ones to scan, or add a custom library path with BROWSE or a full Windows path.</span></li>
+          <li><strong>[02 // SCAN]</strong> <span>Press SCAN WALLPAPERS to read the selected libraries. The result set shows each wallpaper with its type, file badges and source path.</span></li>
+          <li><strong>[03 // SELECT]</strong> <span>Search, sort and filter the rows, tick the wallpapers to extract, then SELECT VISIBLE → for the whole current view. Selections survive filtering.</span></li>
+          <li><strong>[04 // OUTPUT]</strong> <span>Press BROWSE to open a native folder picker — or paste a full Windows path. Leave the field empty to write next to each source video.</span></li>
+          <li><strong>[05 // EXTRACT]</strong> <span>Choose COPY, REMUX, TRANSCODE or PACKED, set file handling options, then EXTRACT SELECTED →. Progress streams in the job panel until the queue is done.</span></li>
+          <li><strong>[06 // RECORD]</strong> <span>For interactive web wallpapers that cannot be extracted as a file, press REC on a row, adjust duration/fps/bitrate, then RECORD SELECTED →. This captures the rendered canvas to video-only WebM through Chrome; no ffmpeg is needed.</span></li>
+        </ol>
+        <p class="modal-note">[PRIVACY // LOCAL] This page runs on your own machine against the local extractor service — nothing is uploaded.</p>
+      </div>
+      <div class="modal-foot"><button class="button button--primary help-done" type="button">DONE →</button></div>
+    </section>
+  </div>
+
+  <div id="player-modal" class="overlay" hidden>
+    <section class="modal player-modal" role="dialog" aria-modal="true" aria-labelledby="player-title">
+      <div class="modal-head">
+        <div>
+          <p class="modal-kicker">[PREVIEW // STREAM]</p>
+          <h2 id="player-title">Preview</h2>
+          <p class="muted small">Streamed directly from your local library.</p>
+        </div>
+        <button id="player-close-btn" class="icon-btn" type="button" aria-label="Close preview">×</button>
+      </div>
+      <div class="modal-body"><video id="player-video" class="player-video" controls playsinline preload="metadata"></video></div>
+    </section>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite" role="status"></div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

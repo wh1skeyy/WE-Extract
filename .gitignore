@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Local runtime artifacts
+binaries/
+_rec_out/
+srv.log
+srv.err
+*.log
+
+# Local config written by the app when run from the repo root
+.we_extract_config.json
+
+# Generated/sample media artifacts
+record-ui-final.png
+*.webm
+
+# Audit notes (never committed)
+AUDIT.md
+
+# OS/editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
