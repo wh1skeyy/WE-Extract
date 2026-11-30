@@ -6,6 +6,8 @@ WE-Extract scans your installed Wallpaper Engine wallpapers, shows what it can e
 
 > Status: local developer/power-user tool. The UI and extraction pipeline work for common cases, but packed-scene extraction and browser-based recording are best-effort and have documented limits below.
 
+![WE-Extract preview](web/assets/preview.png)
+
 ---
 
 ## What It Does
@@ -223,4 +225,4 @@ python -m py_compile scripts/we_extract.py scripts/we_capture.py
 
 ## License
 
-Add a license file before publishing if you intend others to reuse or redistribute this project.
+[MIT](LICENSE) © 2026 wh1skeyy.
