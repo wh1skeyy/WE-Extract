@@ -8,6 +8,8 @@ WE-Extract scans your installed Wallpaper Engine wallpapers, shows what it can e
 
 ![WE-Extract preview](web/assets/preview.png)
 
+![WE-Extract UI](web/assets/preview-ui.png)
+
 ---
 
 ## What It Does

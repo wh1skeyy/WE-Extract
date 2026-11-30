@@ -900,7 +900,6 @@ function wireEvents() {
   });
   $('ffmpeg-install-btn').addEventListener('click', startFfmpegInstall);
   $('ffmpeg-use-btn').addEventListener('click', applyFfmpegPath);
-  $('output-dir-save-btn') && $('output-dir-save-btn').addEventListener('click', applyOutputDir);
   $('output-dir-input').addEventListener('blur', () => {
     $('output-dir-input').dataset.touched = '1';
     applyOutputDir();
