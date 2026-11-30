@@ -24,11 +24,7 @@
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-/* ==========================================================================
-   WE // EXTRACT — Monospace Editorial Calendar design language.
-   Flat 0px radii, hairline borders, glass panels, inverted hover/focus.
-   Light editorial theme is the default; dark is a secondary theme.
-   ========================================================================== */
+/* WE-Extract theme: monospace editorial, 0px radius, 1px borders, paper background, 48px touch targets, 2px focus ring. */
 
 :root {
   --ink: #0a0a0a;
@@ -130,7 +126,7 @@ h1, h2, h3, p, ol, pre { margin: 0; padding: 0; }
 .page-corner--bl { bottom: 0; left: 0; }
 .page-corner--br { bottom: 0; right: 0; }
 
-/* ------------------------------ Layout ---------------------------------- */
+/* Layout */
 
 .app-shell { max-width: 1600px; margin: 0 auto; padding: 48px clamp(20px, 3vw, 56px) 56px; }
 
@@ -256,7 +252,7 @@ h1, h2, h3, p, ol, pre { margin: 0; padding: 0; }
 
 .panel { border: 1px solid var(--hairline-strong); border-radius: var(--radius); }
 
-/* -------------------------- Control rail -------------------------------- */
+/* Control rail */
 
 .controls {
   position: sticky; top: 28px;
@@ -372,7 +368,7 @@ h1, h2, h3, p, ol, pre { margin: 0; padding: 0; }
 .mode-option input:disabled + span { color: var(--disabled-text); border-color: var(--hairline); cursor: not-allowed; }
 .mode-option input:disabled ~ span:hover { background: transparent; color: var(--disabled-text); }
 
-/* -------------------------- Results panel ------------------------------- */
+/* Results panel */
 
 .results {
   min-height: 620px;
@@ -500,7 +496,7 @@ h1, h2, h3, p, ol, pre { margin: 0; padding: 0; }
 }
 .empty-state strong { font-weight: 500; color: var(--ink); }
 
-/* ------------------------------ Modals ---------------------------------- */
+/* Modals */
 
 .overlay {
   position: fixed; inset: 0; z-index: 20;
@@ -562,7 +558,7 @@ h1, h2, h3, p, ol, pre { margin: 0; padding: 0; }
   font: var(--caption); letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted);
 }
 
-/* ------------------------------ Toasts ---------------------------------- */
+/* Toasts */
 
 .toast-container {
   position: fixed; z-index: 40; right: 20px; bottom: 44px;
@@ -584,7 +580,7 @@ h1, h2, h3, p, ol, pre { margin: 0; padding: 0; }
 @keyframes toastIn { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
 @keyframes toastOut { to { opacity: 0; transform: translateX(12px); } }
 
-/* ---------------------------- Responsive -------------------------------- */
+/* Responsive */
 
 @media (max-width: 960px) {
   .layout { grid-template-columns: 1fr; }

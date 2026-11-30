@@ -196,7 +196,7 @@ The following issues were identified during a full review. Some core safety/UX f
 - **Streaming/static preview memory**: `serve_preview` now bounds no-Range reads and streams Range responses, but static assets are still read fully into memory. For large local assets, switch static serving to chunked file streaming.
 - **CSRF/origin hardening depth**: POSTs now require `application/json` and same-origin `Origin` when present. For defense-in-depth, add an explicit CSRF token and reject missing-Origin browser requests where appropriate.
 - **Job lifecycle**: finished jobs are pruned, but active job cancellation and richer job ownership/expiry policies would improve long-running sessions.
-- **Capture robustness**: `we_capture.py` should add a no-Segment guard in `patch_webm_duration`, structural EBML parsing (instead of byte-pattern assumptions), CDP receive fragmentation handling, and stronger Chrome process cleanup.
+- **Capture hardening**: `we_capture.py` should add a no-Segment guard in `patch_webm_duration`, structural EBML parsing (instead of byte-pattern assumptions), CDP receive fragmentation handling, and stronger Chrome process cleanup.
 - **Record verification**: fail recording when content is blank or `drawnFrames < 2` after warmup, and surface that clearly in the UI.
 
 ### Medium priority

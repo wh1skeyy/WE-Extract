@@ -37,9 +37,7 @@ try:  # Capture support is optional: the rest of the app works without Chrome.
 except Exception:  # pragma: no cover - missing module is reported at record time
     we_capture = None  # type: ignore[assignment]
 
-# ---------------------------------------------------------------------------
 # Constants
-# ---------------------------------------------------------------------------
 
 APP_NAME = "Wallpaper Engine Video Extractor"
 VERSION = "1.0.0"
@@ -59,9 +57,7 @@ BIN_DIR = ROOT_DIR / "binaries"
 
 INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
-# ---------------------------------------------------------------------------
 # Globals (protected by STATE_LOCK where mutated from worker threads)
-# ---------------------------------------------------------------------------
 
 STATE_LOCK = threading.RLock()
 WALLPAPERS: Dict[str, Dict[str, Any]] = {}   # id -> wallpaper dict
@@ -81,9 +77,7 @@ CONFIG: Dict[str, Any] = {
     "version": VERSION,
 }
 
-# ---------------------------------------------------------------------------
 # Small helpers
-# ---------------------------------------------------------------------------
 
 
 def log(msg: str) -> None:
@@ -198,9 +192,7 @@ def iter_files(folder: Path, max_depth: int = 4) -> Iterable[Path]:
     yield from walk(folder, 0)
 
 
-# ---------------------------------------------------------------------------
 # Configuration / Steam detection
-# ---------------------------------------------------------------------------
 
 
 def read_vdf_paths(vdf: Path) -> List[str]:
@@ -351,9 +343,7 @@ def save_config(cfg: Dict[str, Any]) -> None:
         log(f"Could not save config: {exc}")
 
 
-# ---------------------------------------------------------------------------
 # ffmpeg detection / installation
-# ---------------------------------------------------------------------------
 
 
 def probe_ffmpeg(path: str) -> Optional[str]:
@@ -393,9 +383,7 @@ def detect_ffmpeg(custom_path: Optional[str] = None) -> Dict[str, Any]:
     return {"available": False, "path": None, "version": None}
 
 
-# ---------------------------------------------------------------------------
 # Job infrastructure
-# ---------------------------------------------------------------------------
 
 
 MAX_FINISHED_JOBS = 25
@@ -453,9 +441,7 @@ def new_job(kind: str, worker, args: Tuple[Any, ...] = ()) -> str:
     return job_id
 
 
-# ---------------------------------------------------------------------------
 # Scanning
-# ---------------------------------------------------------------------------
 
 
 def wallpaper_roots_for(path_str: str, include_workshop: bool,
@@ -652,9 +638,7 @@ def job_scan(progress, paths: List[str], include_workshop: bool,
             "log": [f"Scanned {len(found)} wallpapers", f"Types: {summary}"]}
 
 
-# ---------------------------------------------------------------------------
 # Binary parsers: PKG, MPKG, TEX
-# ---------------------------------------------------------------------------
 
 
 def u32(data: bytes, pos: int) -> int:
@@ -915,9 +899,7 @@ def videos_from_packed_file(path: Path, progress) -> List[Tuple[str, bytes]]:
     return videos
 
 
-# ---------------------------------------------------------------------------
 # Extraction
-# ---------------------------------------------------------------------------
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -1090,9 +1072,7 @@ def job_install_ffmpeg(progress) -> Dict[str, Any]:
     return {"path": str(target), "version": version}
 
 
-# ---------------------------------------------------------------------------
 # Web wallpaper recording
-# ---------------------------------------------------------------------------
 
 
 def job_record(progress, ids: List[str], output_dir: str, options: Dict[str, Any]) -> Dict[str, Any]:
@@ -1181,9 +1161,7 @@ def job_record(progress, ids: List[str], output_dir: str, options: Dict[str, Any
     }
 
 
-# ---------------------------------------------------------------------------
 # Native folder picker (server-side)
-# ---------------------------------------------------------------------------
 
 
 def pick_folder(body: Dict[str, Any]) -> Dict[str, Any]:
@@ -1229,9 +1207,7 @@ def pick_folder(body: Dict[str, Any]) -> Dict[str, Any]:
     return {"ok": True, "cancelled": False, "path": str(Path(selected))}
 
 
-# ---------------------------------------------------------------------------
 # HTTP server
-# ---------------------------------------------------------------------------
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1528,9 +1504,7 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
 
 
-# ---------------------------------------------------------------------------
 # Entry point
-# ---------------------------------------------------------------------------
 
 
 def main() -> None:

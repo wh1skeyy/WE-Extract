@@ -408,9 +408,7 @@ class StaticServer:
             self.thread = None
 
 
-# ---------------------------------------------------------------------------
 # Minimal CDP WebSocket client (stdlib only)
-# ---------------------------------------------------------------------------
 
 
 class CDPClient:
@@ -539,9 +537,7 @@ class CDPClient:
             pass
 
 
-# ---------------------------------------------------------------------------
 # Browser control
-# ---------------------------------------------------------------------------
 
 
 def wait_for_page(cdp: CDPClient, url: str, timeout: float = 90.0) -> None:

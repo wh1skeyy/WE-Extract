@@ -1,9 +1,5 @@
-/* ==========================================================================
-   Wallpaper Engine Video Extractor — browser UI (vanilla JS, ES2020+)
-
-   Talks to the local backend (same origin) using the fixed /api contract.
-   No build step, no external libraries.
-   ========================================================================== */
+// WE-Extract frontend controller (vanilla ES2020+, no build step).
+// Talks to the local backend over the /api contract; state lives in `state`.
 
 'use strict';
 
@@ -32,7 +28,7 @@ const state = {
   activePolls: new Set(),  // every in-flight poll, so shutdown is clean
 };
 
-/* ------------------------------- API ----------------------------------- */
+// API
 
 /**
  * Fetch JSON from the backend. Throws on network errors or non-2xx responses.
@@ -65,7 +61,7 @@ async function api(path, body = null, timeoutMs = 30000) {
   }
 }
 
-/* ------------------------------ Toasts --------------------------------- */
+// Toasts
 
 function toast(message, kind = 'info', duration = 4500) {
   const container = $('toast-container');
@@ -84,7 +80,7 @@ function showError(context, err) {
   toast(`${context}: ${err && err.message ? err.message : String(err)}`, 'error', 6500);
 }
 
-/* -------------------------- Formatting utils --------------------------- */
+// Formatting utils
 
 function formatBytes(bytes) {
   const n = Number(bytes);
@@ -103,7 +99,7 @@ function typeLabel(type) {
   return type === 'application' ? 'App' : (type || 'unknown').charAt(0).toUpperCase() + String(type || 'unknown').slice(1);
 }
 
-/* ----------------------------- Config ---------------------------------- */
+// Config
 
 /** Load (or reload) configuration and repaint the header + control panel. */
 async function loadConfig() {
@@ -221,7 +217,7 @@ function updateFfmpegModes() {
   $('ffmpeg-hint').hidden = available;
 }
 
-/* ----------------------------- Scanning -------------------------------- */
+// Scanning
 
 async function startScan() {
   if (state.jobActive) { toast('A job is already running.', 'error'); return; }
@@ -250,7 +246,7 @@ async function startScan() {
   }
 }
 
-/* --------------------------- Extraction -------------------------------- */
+// Extraction
 
 async function startExtract() {
   if (state.jobActive) { toast('A job is already running.', 'error'); return; }
@@ -403,7 +399,7 @@ function renderExtractSummary(result) {
   box.hidden = false;
 }
 
-/* --------------------------- ffmpeg install ---------------------------- */
+// ffmpeg install
 
 async function startFfmpegInstall() {
   if (state.jobActive) { toast('A job is already running.', 'error'); return; }
@@ -445,7 +441,7 @@ async function applyOutputDir() {
   }
 }
 
-/* -------------------------- Job progress panel ------------------------- */
+// Job progress panel
 
 function showJobPanel(title) {
   $('job-title').textContent = title;
@@ -577,7 +573,7 @@ function runJob(jobId, title, { onDone } = {}) {
   poll(); // first poll immediately
 }
 
-/* -------------------------- Wallpaper loading -------------------------- */
+// Wallpaper loading
 
 async function loadWallpapers() {
   try {
@@ -802,7 +798,7 @@ function updateSelectionCounts() {
   recordBtn.textContent = `RECORD SELECTED [${recordable}] →`;
 }
 
-/* ---------------------------- Video player ----------------------------- */
+// Video player
 
 function openPlayer(item) {
   const modal = $('player-modal');
@@ -829,7 +825,7 @@ function closePlayer() {
   $('player-modal').hidden = true;
 }
 
-/* ------------------------------ Helpers -------------------------------- */
+// Helpers
 
 function addCustomPath() {
   const input = $('custom-path-input');
@@ -892,7 +888,7 @@ async function pickFolder(target) {
   }
 }
 
-/* --------------------------- Event wiring ------------------------------ */
+// Event wiring
 
 function wireEvents() {
   $('scan-btn').addEventListener('click', startScan);
@@ -1001,7 +997,7 @@ function trapModalFocus(event) {
   }
 }
 
-/* ------------------------------- Boot ---------------------------------- */
+// Boot
 
 async function boot() {
   wireEvents();
