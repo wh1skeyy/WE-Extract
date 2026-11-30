@@ -1,11 +1,11 @@
-﻿---
+---
 title: WE-Extract
 description: Local Wallpaper Engine video extractor with a small web GUI.
 ---
 
 WE-Extract scans local Wallpaper Engine sources, extracts or converts video wallpapers, and can record browser-based scene wallpapers into video-only WebM files.
 
-![WE-Extract preview](https://raw.githubusercontent.com/wh1skeyy/WE-Extract/main/docs/public/preview.png)
+![WE-Extract preview](../../assets/preview.png)
 
 ## What it does
 
