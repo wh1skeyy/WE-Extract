@@ -53,12 +53,13 @@ Useful flags: `--no-browser`, `--scan`, `--port <n>`, `--verbose`.
 3. Click **Scan**.
 4. Select wallpapers and choose Extract or Record.
 
-![WE-Extract UI](images/preview-ui.png)
+![WE-Extract UI](../images/preview-ui.png)
 
 ## Configuration
 
 WE-Extract stores local config at `~/.we_extract_config.json` in your home directory. See
-[Configuration](configuration.md) for every key, and [Troubleshooting](troubleshooting.md) if a run fails.
+[Configuration](../reference/configuration.md) for every key, and
+[Troubleshooting](../reference/troubleshooting.md) if a run fails.
 
 ## Local security
 

@@ -26,12 +26,12 @@ Then open the GUI, confirm the detected Steam library, click **Scan**, select wa
 
 | Page | What it covers |
 | --- | --- |
-| [Getting started](docs/getting-started.md) | Prerequisites, install, first run. |
-| [Usage](docs/usage.md) | Copy, packed, convert and record modes; job behavior. |
-| [Configuration](docs/configuration.md) | Config file keys, scan cache, generated paths. |
-| [Architecture](docs/architecture.md) | Folder layout, backend modules, request flow. |
-| [API](docs/api.md) | Local HTTP endpoints and response shapes. |
-| [Troubleshooting](docs/troubleshooting.md) | Known limits and common failure modes. |
+| [Getting started](docs/guides/getting-started.md) | Prerequisites, install, first run. |
+| [Usage](docs/guides/usage.md) | Copy, packed, convert and record modes; job behavior. |
+| [Configuration](docs/reference/configuration.md) | Config file keys, scan cache, generated paths. |
+| [Architecture](docs/reference/architecture.md) | Folder layout, backend modules, request flow. |
+| [API](docs/reference/api.md) | Local HTTP endpoints and response shapes. |
+| [Troubleshooting](docs/reference/troubleshooting.md) | Known limits and common failure modes. |
 
 ## What it does
 
@@ -39,7 +39,7 @@ Then open the GUI, confirm the detected Steam library, click **Scan**, select wa
 - **Packed wallpapers** - best-effort extraction from `.pkg`, `.tex` and `.mpkg` assets.
 - **Web/application wallpapers** - record the rendered canvas into a video-only WebM through Chrome.
 
-The service is loopback-only with a per-launch token, `Host`/`Origin` checks, a strict CSP and security headers, so other local pages cannot drive it. See [Usage](docs/usage.md) for details.
+The service is loopback-only with a per-launch token, `Host`/`Origin` checks, a strict CSP and security headers, so other local pages cannot drive it. See [Usage](docs/guides/usage.md) for details.
 
 ## Development
 
