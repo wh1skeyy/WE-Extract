@@ -26,7 +26,16 @@ const state = {
   jobToken: 0,             // increments per job so stale polls are ignored
   jobOpener: null,         // element focused before the job panel opened
   activePolls: new Set(),  // every in-flight poll, so shutdown is clean
+  jobLogSeq: 0,            // last seen log sequence for /api/jobs/:id?since=
+  jobPollFailures: 0,      // consecutive poll failures for resilience
+  jobId: null,
+  renderToken: 0,          // increments per renderResults to cancel stale chunk renders
 };
+
+const WE_TOKEN = (() => {
+  const m = document.querySelector('meta[name="we-token"]');
+  return m ? (m.getAttribute('content') || '') : '';
+})();
 
 // API
 
@@ -38,6 +47,7 @@ const state = {
  */
 async function api(path, body = null, timeoutMs = 30000) {
   const options = { method: body === null ? 'GET' : 'POST', headers: {} };
+  if (WE_TOKEN) options.headers['X-WE-Token'] = WE_TOKEN;
   if (body !== null) {
     options.headers['Content-Type'] = 'application/json';
     options.body = JSON.stringify(body);
@@ -51,6 +61,7 @@ async function api(path, body = null, timeoutMs = 30000) {
       try { detail = (await response.json()).error || ''; } catch (_) { /* ignore */ }
       throw new Error(detail || `Request failed (${response.status} ${response.statusText})`);
     }
+    if (response.status === 204) return null;
     return await response.json();
   } catch (err) {
     if (err.name === 'AbortError') throw new Error('The server did not respond in time.');
@@ -59,6 +70,14 @@ async function api(path, body = null, timeoutMs = 30000) {
   } finally {
     clearTimeout(timeout);
   }
+}
+
+function previewUrl(item) {
+  if (!item || item.previewIndex == null) return null;
+  const id = encodeURIComponent(item.id);
+  const idx = encodeURIComponent(item.previewIndex);
+  const token = WE_TOKEN ? `?token=${encodeURIComponent(WE_TOKEN)}` : '';
+  return `/api/preview/${id}/${idx}${token}`;
 }
 
 // Toasts
@@ -194,6 +213,9 @@ function renderConfig() {
   setIfPristine('record-fps', record.fps);
   setIfPristine('record-bitrate', record.bitrateMbps);
   setIfPristine('record-delay', record.startDelaySec);
+  if ($('opt-offline') && !$('opt-offline').dataset.touched) {
+    $('opt-offline').checked = Boolean(record.offlineMode);
+  }
   const chrome = record.chrome || {};
   const chromeOk = !!chrome.available;
   const hint = $('record-hint');
@@ -315,6 +337,7 @@ async function startRecord() {
     startDelaySec: Number($('record-delay').value) || 0,
     overwrite: $('opt-overwrite').checked,
     rename: $('opt-rename').checked,
+    offlineMode: $('opt-offline') ? $('opt-offline').checked : false,
   };
 
   try {
@@ -342,6 +365,10 @@ function renderRecordSummary(result) {
   const lines = [];
   lines.push(`Recorded ${result.recorded || 0} wallpaper(s) as video-only WebM.`);
   if (result.skipped) lines.push(`Skipped ${result.skipped} non-web wallpaper(s).`);
+  if (Array.isArray(result.durationWarnings) && result.durationWarnings.length) {
+    lines.push(`Duration index warning on ${result.durationWarnings.length} file(s) — the WebM plays but the player timeline may show no duration:`);
+    result.durationWarnings.forEach((name) => lines.push(`  • ${name}`));
+  }
   if (Array.isArray(result.failed) && result.failed.length) {
     lines.push(`${result.failed.length} failed:`);
     result.failed.forEach((entry) => lines.push(`  • ${entry.title}: ${entry.error}`));
@@ -453,11 +480,13 @@ function showJobPanel(title) {
   $('job-progress-text').textContent = '0%';
   $('job-log').textContent = '';
   $('job-result').hidden = true;
+  $('job-result').classList.remove('is-error');
   $('job-close-btn').disabled = true;
   $('job-close-btn').textContent = 'Running…';
+  const cancelBtn = $('job-cancel-btn');
+  if (cancelBtn) { cancelBtn.disabled = false; cancelBtn.hidden = false; }
   $('job-overlay').hidden = false;
   state.jobActive = true;
-  // The close button is disabled while running, so focus the dialog itself.
   const panel = $('job-overlay').querySelector('[role="dialog"]') || $('job-overlay');
   if (!panel.hasAttribute('tabindex')) panel.setAttribute('tabindex', '-1');
   panel.focus();
@@ -471,91 +500,148 @@ function updateJobPanel(job) {
   $('job-progress-text').textContent = `${percent}%`;
   $('job-message').textContent = job.message || '';
 
-  const log = $('job-log');
-  const lines = Array.isArray(job.log) ? job.log : [];
-  log.textContent = lines.join('\n');
-  log.scrollTop = log.scrollHeight; // auto-scroll to newest line
-
-  if (job.state === 'done' || job.state === 'error') {
-    $('job-state-pill').className = `pill pill--${job.state === 'done' ? 'done' : 'error'}`;
-    $('job-state-pill').textContent = job.state === 'done' ? 'Done' : 'Error';
+  if (job.state === 'done' || job.state === 'error' || job.state === 'cancelled') {
+    const pillClass = job.state === 'done' ? 'done' : (job.state === 'cancelled' ? 'warn' : 'error');
+    $('job-state-pill').className = `pill pill--${pillClass}`;
+    $('job-state-pill').textContent = job.state === 'done' ? 'Done' : (job.state === 'cancelled' ? 'Cancelled' : 'Error');
     $('job-close-btn').disabled = false;
-    $('job-close-btn').textContent = job.state === 'done' ? 'Done' : 'Close';
+    $('job-close-btn').textContent = 'Close';
+    const cancelBtn = $('job-cancel-btn');
+    if (cancelBtn) { cancelBtn.disabled = true; cancelBtn.hidden = true; }
     if (job.state === 'error') {
       const box = $('job-result');
-      box.textContent = job.error || 'The job failed.';
-      box.classList.add('is-error');
-      box.hidden = false;
+      if (box.hidden) {
+        box.textContent = job.error || 'The job failed.';
+        box.classList.add('is-error');
+        box.hidden = false;
+      }
     }
   }
 }
 
 function finishJob() {
-  // Note: jobActive deliberately stays true until the panel is closed, so the
-  // Extract/Record buttons cannot start a second job while results are shown.
   const button = $('job-close-btn');
   button.textContent = 'Close';
   button.disabled = false;
+  const cancelBtn = $('job-cancel-btn');
+  if (cancelBtn) { cancelBtn.disabled = true; cancelBtn.hidden = true; }
   button.focus();
 }
 
 function closeJobPanel() {
   if (state.jobTimer !== null) { clearInterval(state.jobTimer); state.jobTimer = null; }
-  state.jobToken += 1;              // invalidate any poll still in flight
+  state.jobToken += 1;
   state.activePolls.forEach((controller) => controller.abort());
   state.activePolls.clear();
   state.jobActive = false;
+  state.jobId = null;
+  state.jobLogSeq = 0;
+  state.jobPollFailures = 0;
   $('job-overlay').hidden = true;
-  updateSelectionCounts();          // re-enable action buttons
-  // Return focus to where the user started the job, when that is still usable.
+  updateSelectionCounts();
   const opener = state.jobOpener;
   state.jobOpener = null;
   const fallback = $('extract-btn').disabled ? $('scan-btn') : $('extract-btn');
   const target = opener && document.contains(opener) && !opener.disabled ? opener : fallback;
-  target.focus();
+  if (target) target.focus();
+}
+
+function appendJobLog(job) {
+  const logEl = $('job-log');
+  const lines = Array.isArray(job.log) ? job.log : [];
+  if (!lines.length) return;
+  const prefix = logEl.textContent ? '\n' : '';
+  logEl.textContent += prefix + lines.join('\n');
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+function saveJobResume(jobId, title) {
+  try {
+    sessionStorage.setItem('we-extract-active-job', JSON.stringify({ jobId, title, at: Date.now() }));
+  } catch (_) { /* ignore */ }
+}
+
+function clearJobResume() {
+  try { sessionStorage.removeItem('we-extract-active-job'); } catch (_) { /* ignore */ }
+}
+
+async function cancelActiveJob() {
+  const jobId = state.jobId;
+  if (!jobId) return;
+  const btn = $('job-cancel-btn');
+  if (btn) btn.disabled = true;
+  try {
+    await api(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, {});
+    toast('Cancellation requested.', 'info', 2500);
+  } catch (err) {
+    if (btn) btn.disabled = false;
+    showError('Could not cancel job', err);
+  }
 }
 
 /**
- * Start polling a job every 400ms, updating the panel, and invoke the
- * appropriate callback once it reaches done/error. Always clears loading state.
+ * Poll a job with since-based log streaming and resilience.
  */
-function runJob(jobId, title, { onDone } = {}) {
+function runJob(jobId, title, { onDone, resume = false } = {}) {
   state.jobToken += 1;
   const token = state.jobToken;
+  state.jobId = jobId;
+  state.jobLogSeq = 0;
+  state.jobPollFailures = 0;
   state.jobOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   showJobPanel(title);
+  if (!resume) saveJobResume(jobId, title);
   let finished = false;
 
   const poll = async () => {
     if (finished || token !== state.jobToken) return;
     const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 25000);
     state.activePolls.add(controller);
     try {
-      const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, { signal: controller.signal });
+      const qs = `?since=${state.jobLogSeq}`;
+      const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}${qs}`, {
+        signal: controller.signal,
+        headers: WE_TOKEN ? { 'X-WE-Token': WE_TOKEN } : {},
+      });
+      clearTimeout(timeout);
       if (token !== state.jobToken) return;
       if (!response.ok) throw new Error(`Job status failed (${response.status})`);
       const job = await response.json();
       if (token !== state.jobToken) return;
-      updateJobPanel(job);
+      state.jobPollFailures = 0;
+      // Merge incremental log
+      if (Array.isArray(job.log) && job.log.length) appendJobLog(job);
+      if (typeof job.logSeq === 'number') state.jobLogSeq = Math.max(state.jobLogSeq, job.logSeq);
+      // Update panel with merged text preserved
+      const mergedLog = $('job-log').textContent ? $('job-log').textContent.split('\n') : [];
+      updateJobPanel({ ...job, log: mergedLog });
 
-      if (job.state === 'done' || job.state === 'error') {
+      if (job.state === 'done' || job.state === 'error' || job.state === 'cancelled') {
         finished = true;
+        clearJobResume();
         if (state.jobTimer !== null) { clearInterval(state.jobTimer); state.jobTimer = null; }
         finishJob();
         if (job.state === 'done') {
           if (typeof onDone === 'function') {
             try { await onDone(job); } catch (err) { showError('Post-job refresh failed', err); }
           }
+          toast('Job finished.', 'success', 3500);
+        } else if (job.state === 'cancelled') {
+          toast('Job cancelled.', 'info', 4500);
         } else {
           toast(job.error || 'The job failed.', 'error', 7000);
         }
-        if (typeof onDone === 'function' || job.state === 'error') {
-          // Refresh the wallpaper list after every job so counts stay truthful.
-          try { await loadWallpapers(); } catch (_) { /* already reported */ }
-        }
+        try { await loadWallpapers(); } catch (_) { /* already reported */ }
       }
     } catch (err) {
+      clearTimeout(timeout);
       if (err.name === 'AbortError' || token !== state.jobToken) return;
+      state.jobPollFailures += 1;
+      if (state.jobPollFailures < 3) {
+        $('job-message').textContent = `Connection hiccup, retrying (${state.jobPollFailures}/3)…`;
+        return;
+      }
       finished = true;
       if (state.jobTimer !== null) { clearInterval(state.jobTimer); state.jobTimer = null; }
       finishJob();
@@ -569,7 +655,7 @@ function runJob(jobId, title, { onDone } = {}) {
   };
 
   if (state.jobTimer !== null) clearInterval(state.jobTimer);
-  state.jobTimer = setInterval(poll, 400);
+  state.jobTimer = setInterval(poll, 800);
   poll(); // first poll immediately
 }
 
@@ -615,27 +701,43 @@ function visibleItems() {
 /** Build the file-kind badge list for a wallpaper row. */
 function fileBadges(item) {
   const wrap = el('div', 'file-badges');
-  const files = Array.isArray(item.files) ? item.files : [];
-  const counts = {};
-  files.forEach((file) => {
-    const kind = String(file.kind || 'other');
-    if (KIND_LABELS[kind]) counts[kind] = (counts[kind] || 0) + 1;
-  });
-  // Show file-name-derived labels too when kinds are unhelpful.
-  ['pkg', 'tex', 'mpkg'].forEach((kind) => {
-    if (!counts[kind]) {
-      const ext = `.${kind}`;
-      const match = files.some((f) => String(f.name || '').toLowerCase().endsWith(ext));
-      if (match) counts[kind] = files.filter((f) => String(f.name || '').toLowerCase().endsWith(ext)).length;
+  const files = Array.isArray(item.files) ? item.files : null;
+  if (files) {
+    const counts = {};
+    files.forEach((file) => {
+      const kind = String(file.kind || 'other');
+      if (KIND_LABELS[kind]) counts[kind] = (counts[kind] || 0) + 1;
+    });
+    ['pkg', 'tex', 'mpkg'].forEach((kind) => {
+      if (!counts[kind]) {
+        const ext = `.${kind}`;
+        const match = files.some((f) => String(f.name || '').toLowerCase().endsWith(ext));
+        if (match) counts[kind] = files.filter((f) => String(f.name || '').toLowerCase().endsWith(ext)).length;
+      }
+    });
+    Object.keys(KIND_LABELS).forEach((kind) => {
+      if (!counts[kind]) return;
+      const badge = el('span', `file-badge file-badge--${kind}`, `${KIND_LABELS[kind]}${counts[kind] > 1 ? ` ×${counts[kind]}` : ''}`);
+      wrap.appendChild(badge);
+    });
+    if (wrap.childNodes.length === 0 && files.length) {
+      wrap.appendChild(el('span', 'file-badge', `${files.length} file${files.length === 1 ? '' : 's'}`));
     }
+    return wrap;
+  }
+  const fc = item.fileCounts || {};
+  const keys = ['video', 'image', 'pkg', 'tex', 'mpkg', 'scene', 'other'];
+  let any = false;
+  keys.forEach((kind) => {
+    const count = Number(fc[kind] || 0);
+    if (!count) return;
+    any = true;
+    const label = KIND_LABELS[kind] || kind.toUpperCase();
+    wrap.appendChild(el('span', `file-badge file-badge--${kind}`, `${label}${count > 1 ? ` ×${count}` : ''}`));
   });
-  Object.keys(KIND_LABELS).forEach((kind) => {
-    if (!counts[kind]) return;
-    const badge = el('span', `file-badge file-badge--${kind}`, `${KIND_LABELS[kind]}${counts[kind] > 1 ? ` ×${counts[kind]}` : ''}`);
-    wrap.appendChild(badge);
-  });
-  if (wrap.childNodes.length === 0 && files.length) {
-    wrap.appendChild(el('span', 'file-badge', `${files.length} file${files.length === 1 ? '' : 's'}`));
+  if (!any) {
+    const total = Object.values(fc).reduce((a, b) => a + (Number(b) || 0), 0);
+    if (total > 0) wrap.appendChild(el('span', 'file-badge', `${total} files`));
   }
   return wrap;
 }
@@ -643,25 +745,19 @@ function fileBadges(item) {
 /** Render one wallpaper row (flat, numbered, editorial style). */
 function buildCard(item, index) {
   const row = el('article', `wallpaper-row${state.selected.has(item.id) ? ' is-selected' : ''}`);
+  row.dataset.id = item.id;
 
-  // Selection checkbox
   const checkbox = el('input', 'wallpaper-select');
   checkbox.type = 'checkbox';
   checkbox.checked = state.selected.has(item.id);
+  checkbox.dataset.action = 'select';
   checkbox.setAttribute('aria-label', `Select ${item.title || item.id}`);
-  checkbox.addEventListener('change', () => {
-    if (checkbox.checked) state.selected.add(item.id);
-    else state.selected.delete(item.id);
-    row.classList.toggle('is-selected', checkbox.checked);
-    updateSelectionCounts();
-  });
   row.appendChild(checkbox);
 
-  // Preview thumbnail with play button for videos
   const thumb = el('div', 'wallpaper-thumb-wrap');
   if (item.previewIndex != null) {
     const img = el('img', 'wallpaper-thumb');
-    img.src = `/api/preview/${encodeURIComponent(item.id)}/${encodeURIComponent(item.previewIndex)}`;
+    img.src = previewUrl(item) || '';
     img.alt = `${item.title || 'Wallpaper'} preview`;
     img.loading = 'lazy';
     img.addEventListener('error', () => { img.remove(); thumb.appendChild(el('span', 'wallpaper-thumb-icon', TYPE_ICONS[item.type] || '□')); });
@@ -672,14 +768,13 @@ function buildCard(item, index) {
   if (item.type === 'video' && item.videoIndex != null) {
     const play = el('button', 'row-button play-btn', '▶');
     play.type = 'button';
+    play.dataset.action = 'play';
     play.title = 'Play preview';
     play.setAttribute('aria-label', `Play preview of ${item.title || item.id}`);
-    play.addEventListener('click', () => openPlayer(item));
     thumb.appendChild(play);
   }
   row.appendChild(thumb);
 
-  // Main body: number, title, type, badges, metadata, path
   const main = el('div', 'wallpaper-main');
   const titleRow = el('div', 'wallpaper-title-row');
   titleRow.appendChild(el('span', 'wallpaper-number', `${String(index + 1).padStart(2, '0')} //`));
@@ -708,46 +803,18 @@ function buildCard(item, index) {
   row.appendChild(main);
   main.appendChild(foot);
 
-  // Copy path action
   const actions = el('div', 'wallpaper-actions');
   const copy = el('button', 'row-button', 'COPY');
   copy.type = 'button';
+  copy.dataset.action = 'copy';
   copy.title = 'Copy path';
-  copy.addEventListener('click', async () => {
-    const text = String(item.path || '');
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(text);
-      } else {
-        const helper = el('textarea');
-        helper.value = text;
-        helper.style.cssText = 'position:fixed;opacity:0';
-        document.body.appendChild(helper);
-        helper.select();
-        if (!document.execCommand('copy')) throw new Error('Copy was blocked');
-        helper.remove();
-      }
-      toast('Path copied to clipboard.', 'success', 2500);
-    } catch (err) {
-      showError('Could not copy path', err);
-    }
-  });
   actions.appendChild(copy);
   if (item.recordCapable) {
     const record = el('button', 'row-button', 'REC');
     record.type = 'button';
+    record.dataset.action = 'record';
     record.title = 'Record this web wallpaper to WebM';
     record.setAttribute('aria-label', `Record ${item.title || item.id}`);
-    record.addEventListener('click', () => {
-      state.selected.clear();
-      state.selected.add(item.id);
-      renderResults();
-      const section = $('record-btn').closest('details');
-      if (section) section.open = true;
-      $('record-btn').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-      $('record-btn').focus();
-      toast('Wallpaper queued for recording. Adjust settings, then press RECORD.', 'success', 3500);
-    });
     actions.appendChild(record);
   }
   row.appendChild(actions);
@@ -755,24 +822,46 @@ function buildCard(item, index) {
   return row;
 }
 
-/** Repaint the results area and all counts. */
+function itemById(id) {
+  return state.items.find((item) => item.id === id) || null;
+}
+
+/** Repaint the results area and all counts. D9: chunked rendering for large lists. */
 function renderResults() {
   const list = visibleItems();
   const grid = $('wallpaper-grid');
   const empty = $('empty-state');
   const hasAny = state.items.length > 0;
   const noMatches = hasAny && list.length === 0;
+  const token = ++state.renderToken;
 
-  // Three distinct cases: nothing scanned yet, scanned but filtered to zero,
-  // and at least one visible wallpaper.
   empty.hidden = !(hasAny === false || noMatches);
   grid.hidden = !hasAny || noMatches;
+  grid.replaceChildren();
 
-  const fragment = document.createDocumentFragment();
-  list.forEach((item, index) => fragment.appendChild(buildCard(item, index)));
-  grid.replaceChildren(fragment);
+  if (!list.length) {
+    updateSelectionCounts();
+    return;
+  }
 
-  updateSelectionCounts();
+  const CHUNK = 100;
+  let index = 0;
+  const appendChunk = () => {
+    if (token !== state.renderToken) return;
+    const fragment = document.createDocumentFragment();
+    const end = Math.min(index + CHUNK, list.length);
+    for (; index < end; index += 1) {
+      fragment.appendChild(buildCard(list[index], index));
+    }
+    grid.appendChild(fragment);
+    if (index < list.length) {
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(appendChunk);
+      else setTimeout(appendChunk, 16);
+    } else {
+      updateSelectionCounts();
+    }
+  };
+  appendChunk();
 }
 
 /** Update summary counts and the state of selection-related buttons. */
@@ -810,7 +899,10 @@ function openPlayer(item) {
     closePlayer();
   };
   video.addEventListener('error', onError);
-  video.src = `/api/preview/${encodeURIComponent(item.id)}/${encodeURIComponent(item.videoIndex)}`;
+  const id = encodeURIComponent(item.id);
+  const idx = encodeURIComponent(item.videoIndex);
+  const token = WE_TOKEN ? `?token=${encodeURIComponent(WE_TOKEN)}` : '';
+  video.src = `/api/preview/${id}/${idx}${token}`;
   modal.hidden = false;
   video.load();
   video.play().catch(() => { /* autoplay blocked — controls remain available */ });
@@ -900,6 +992,12 @@ function wireEvents() {
     input.addEventListener('change', mark);
     input.addEventListener('blur', mark);
   });
+  if ($('opt-offline')) {
+    $('opt-offline').addEventListener('change', (event) => {
+      event.target.dataset.touched = '1';
+      api('/api/config', { record: { offlineMode: event.target.checked } }).catch(() => {});
+    });
+  }
   $('ffmpeg-install-btn').addEventListener('click', startFfmpegInstall);
   $('ffmpeg-use-btn').addEventListener('click', applyFfmpegPath);
   $('output-dir-input').addEventListener('blur', () => {
@@ -940,6 +1038,63 @@ function wireEvents() {
     if (chip) setTypeFilter(chip.dataset.type);
   });
 
+  $('wallpaper-grid').addEventListener('click', async (event) => {
+    const actionEl = event.target.closest('[data-action]');
+    if (!actionEl) return;
+    const row = actionEl.closest('.wallpaper-row');
+    if (!row) return;
+    const item = itemById(row.dataset.id);
+    if (!item) return;
+    const action = actionEl.dataset.action;
+    if (action === 'play') {
+      openPlayer(item);
+      return;
+    }
+    if (action === 'copy') {
+      const text = String(item.path || '');
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          const helper = el('textarea');
+          helper.value = text;
+          helper.className = 'sr-only-copy';
+          document.body.appendChild(helper);
+          helper.select();
+          if (!document.execCommand('copy')) throw new Error('Copy was blocked');
+          helper.remove();
+        }
+        toast('Path copied to clipboard.', 'success', 2500);
+      } catch (err) {
+        showError('Could not copy path', err);
+      }
+      return;
+    }
+    if (action === 'record') {
+      state.selected.clear();
+      state.selected.add(item.id);
+      renderResults();
+      const section = $('record-btn').closest('details');
+      if (section) section.open = true;
+      $('record-btn').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      $('record-btn').focus();
+      toast('Wallpaper queued for recording. Adjust settings, then press RECORD.', 'success', 3500);
+    }
+  });
+
+  $('wallpaper-grid').addEventListener('change', (event) => {
+    const checkbox = event.target.closest('.wallpaper-select[data-action="select"]');
+    if (!checkbox) return;
+    const row = checkbox.closest('.wallpaper-row');
+    if (!row) return;
+    const id = row.dataset.id;
+    if (!id) return;
+    if (checkbox.checked) state.selected.add(id);
+    else state.selected.delete(id);
+    row.classList.toggle('is-selected', checkbox.checked);
+    updateSelectionCounts();
+  });
+
   $('select-visible-btn').addEventListener('click', () => {
     // Replace, not add — otherwise hidden wallpapers stay in the queue and the
     // selection count disagrees with what the user can see.
@@ -953,6 +1108,8 @@ function wireEvents() {
 
   // Job panel
   $('job-close-btn').addEventListener('click', closeJobPanel);
+  const cancelBtn = $('job-cancel-btn');
+  if (cancelBtn) cancelBtn.addEventListener('click', cancelActiveJob);
 
   // Help modal
   $('help-btn').addEventListener('click', () => { $('help-modal').hidden = false; $('help-close-btn').focus(); });
@@ -997,6 +1154,27 @@ function trapModalFocus(event) {
   }
 }
 
+async function resumePendingJob() {
+  let raw = null;
+  try { raw = sessionStorage.getItem('we-extract-active-job'); } catch (_) { return; }
+  if (!raw) return;
+  let pending = null;
+  try { pending = JSON.parse(raw); } catch (_) { clearJobResume(); return; }
+  const jobId = pending && pending.jobId ? String(pending.jobId) : '';
+  const title = pending && pending.title ? String(pending.title) : 'Resuming job';
+  if (!jobId) { clearJobResume(); return; }
+  try {
+    const job = await api(`/api/jobs/${encodeURIComponent(jobId)}`);
+    if (job && (job.state === 'running' || job.state === 'pending')) {
+      runJob(jobId, title, { resume: true });
+    } else {
+      clearJobResume();
+    }
+  } catch (_) {
+    // Keep resume token for a later reload; transient backend restarts happen.
+  }
+}
+
 // Boot
 
 async function boot() {
@@ -1004,6 +1182,7 @@ async function boot() {
   await loadConfig();
   // Restore any wallpapers the backend already knows about (e.g. after reload).
   await loadWallpapers();
+  await resumePendingJob();
 }
 
 document.addEventListener('DOMContentLoaded', boot);

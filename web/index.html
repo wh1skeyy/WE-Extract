@@ -174,19 +174,26 @@
             <div class="field-grid">
               <label class="field">
                 <span class="field-label">DURATION (S)</span>
-                <input id="record-duration" class="input" type="number" min="1" max="600" step="1" value="15">
+                <input id="record-duration" class="input" type="number" min="1" max="3600" step="1" value="15">
               </label>
               <label class="field">
                 <span class="field-label">FPS</span>
-                <input id="record-fps" class="input" type="number" min="1" max="60" step="1" value="30">
+                <input id="record-fps" class="input" type="number" min="1" max="120" step="1" value="30">
               </label>
               <label class="field">
                 <span class="field-label">BITRATE (MBPS)</span>
-                <input id="record-bitrate" class="input" type="number" min="1" max="80" step="1" value="8">
+                <input id="record-bitrate" class="input" type="number" min="0.1" max="200" step="0.1" value="8">
               </label>
               <label class="field">
                 <span class="field-label">START DELAY (S)</span>
-                <input id="record-delay" class="input" type="number" min="0" max="120" step="1" value="2">
+                <input id="record-delay" class="input" type="number" min="0" max="60" step="1" value="2">
+              </label>
+            </div>
+            <div class="toggle-stack">
+              <label class="toggle-row">
+                <input id="opt-offline" class="switch-input" type="checkbox">
+                <span class="switch-track" aria-hidden="true"></span>
+                <span class="toggle-label">OFFLINE MODE [BLOCK REMOTE REQUESTS]</span>
               </label>
             </div>
             <p id="record-hint" class="hint">[CHROME // CHECKING]</p>
@@ -270,7 +277,10 @@
         <pre id="job-log" class="job-log"></pre>
         <pre id="job-result" class="error-box" hidden></pre>
       </div>
-      <div class="modal-foot"><button id="job-close-btn" class="button button--primary" type="button">CLOSE [×]</button></div>
+      <div class="modal-foot">
+        <button id="job-cancel-btn" class="button" type="button">CANCEL</button>
+        <button id="job-close-btn" class="button button--primary" type="button">CLOSE [×]</button>
+      </div>
     </section>
   </div>
 
