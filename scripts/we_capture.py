@@ -3,10 +3,10 @@
 """Web-wallpaper screen recorder for WE-Extract.
 
 Renders a Wallpaper Engine ``web`` wallpaper in Chrome, records the live WebGL
-canvas through a hidden 2D canvas relay (MediaRecorder / VP9 WebM), and returns
-the resulting WebM bytes. Standard library only; Chrome is located on the host.
+canvas through a hidden 2D canvas relay (MediaRecorder / VP9 WebM), and writes
+the resulting WebM to disk. Standard library only; Chrome is located on the host.
 
-Why the 2D relay? MediaRecorder.captureStream() on a WebGL canvas produces
+Why the 2D relay? ``MediaRecorder.captureStream()`` on a WebGL canvas produces
 empty files in Chromium (the compositor never hands frames to the encoder).
 Drawing the WebGL canvas into a plain 2D canvas each animation frame and
 recording *that* canvas yields a valid, playable WebM.
@@ -14,10 +14,12 @@ recording *that* canvas yields a valid, playable WebM.
 
 from __future__ import annotations
 
+import argparse
 import base64
 import json
 import os
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -30,18 +32,49 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from urllib.parse import unquote, urlparse
+
+try:
+    from we_extract_app.shared import (
+        VERSION,
+        atomic_write_bytes,
+        decode_range,
+        is_within,
+        log,
+        safe_name,
+        setup_logging,
+    )
+    from we_extract_app.config import detect_chrome
+    from we_extract_app.capture_webm import patch_webm_duration as _patch_webm_duration_impl
+except ImportError:  # pragma: no cover - direct execution from elsewhere
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from we_extract_app.shared import (  # type: ignore
+        VERSION,
+        atomic_write_bytes,
+        decode_range,
+        is_within,
+        log,
+        safe_name,
+        setup_logging,
+    )
+    from we_extract_app.config import detect_chrome  # type: ignore
+    from we_extract_app.capture_webm import patch_webm_duration as _patch_webm_duration_impl  # type: ignore
 
 Progress = Callable[[float, str, str], None]
 
-# Chrome paths, in priority order.
-CHROME_CANDIDATES: Tuple[str, ...] = (
-    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-    r"C:\Users\{user}\AppData\Local\Google\Chrome\Application\chrome.exe",
-    "/usr/bin/google-chrome",
-    "/usr/bin/chromium",
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-)
+# Record limits (A10) - must agree with config normalization.
+MIN_DURATION_SEC = 1.0
+MAX_DURATION_SEC = 3600.0
+MIN_FPS = 1
+MAX_FPS = 120
+MIN_BITRATE_MBPS = 0.1
+MAX_BITRATE_MBPS = 200.0
+MIN_START_DELAY_SEC = 0.0
+MAX_START_DELAY_SEC = 60.0
+
+STALE_PROFILE_MAX_AGE_SEC = 24 * 60 * 60
+CHUNK_BINDING = "__weChunk"
+EVENTS_MAX = 4000
 
 MIME_TYPES = {
     ".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8",
@@ -70,284 +103,188 @@ PRESERVE_HOOK = """(() => {
   };
 })();"""
 
-# Host-API shim: gives web wallpapers the callbacks Wallpaper Engine normally
-# provides so they render their desktop configuration instead of a preview.
-HOST_SHIM = """(() => {
-  if (window.wallpaperPropertyListener) return;
-  const props = window.__WE_CAPTURE_PROPERTIES__ || {};
-  const general = props.general || {};
-  const normalize = (v) => {
-    if (typeof v === 'boolean') return v ? 1 : 0;
-    return v;
-  };
-  const flattened = {};
-  Object.keys(general).forEach((k) => { flattened[k] = normalize(general[k]); });
-  Object.keys(props).forEach((k) => {
-    if (k !== 'general') flattened[k] = props[k];
-  });
-  window.wallpaperPropertyListener = {
-    applyUserProperties: function (changes) {
-      Object.assign(flattened, changes || {});
-      if (typeof window.__wePropertiesChanged === 'function') {
-        try { window.__wePropertiesChanged(flattened); } catch (e) {}
-      }
-    },
-    applyGeneralProperties: function () {},
-    setPaused: function () {},
-  };
-  window.wallpaperRegisterAudioListener = function () {};
-  window.wallpaperRegisterMediaStatusListener = function () {};
-  window.wallpaperRegisterMediaPropertiesListener = function () {};
-  window.wallpaperRegisterMediaThumbnailListener = function () {};
-  window.wallpaperRegisterMediaPlaybackListener = function () {};
-  window.wallpaperRegisterMediaTimelineListener = function () {};
-  window.__weCaptureProps = flattened;
-})();"""
-
 
 class CaptureError(RuntimeError):
     pass
 
 
-def _read_vint(data: bytes, pos: int) -> Tuple[int, int]:
-    """Decode an EBML variable-length integer. Returns (value, byte_length)."""
-    if pos >= len(data):
-        raise CaptureError("Truncated WebM header")
-    first = data[pos]
-    length = 1
-    mask = 0x80
-    while length <= 8 and not (first & mask):
-        mask >>= 1
-        length += 1
-    if length > 8:
-        raise CaptureError("Invalid EBML variable-length integer")
-    value = first & (mask - 1)
-    for i in range(1, length):
-        value = (value << 8) | data[pos + i]
-    return value, length
+class CaptureCancelled(CaptureError):
+    pass
 
 
-def _encode_vint(value: int, length: int) -> bytes:
-    out = bytearray(length)
-    for i in range(length - 1, -1, -1):
-        out[i] = value & 0xFF
-        value >>= 8
-    # Mark bit: the leading 1 of the length-prefix; the remaining bits hold data.
-    out[0] |= 1 << (8 - length)
-    return bytes(out)
+def patch_webm_duration(path: Path, duration_seconds: float) -> bool:
+    """Patch WebM duration/cues. Public API kept for callers/tests."""
+    return bool(_patch_webm_duration_impl(Path(path), float(duration_seconds)))
 
 
-def _encode_uint(value: int) -> bytes:
-    """EBML unsigned integer: smallest big-endian byte string."""
-    if value <= 0:
-        return b"\x00"
-    n = (value.bit_length() + 7) // 8
-    return value.to_bytes(n, "big")
-
-
-def _encode_size(length: int) -> bytes:
-    """EBML element data size as a minimal VINT."""
-    for n in (1, 2, 3, 4, 5, 6, 7, 8):
-        if length < (1 << (7 * n)):
-            return _encode_vint(length, n)
-    raise CaptureError("EBML size too large")
-
-
-def _ebml_element(eid: bytes, payload: bytes) -> bytes:
-    return eid + _encode_size(len(payload)) + payload
-
-
-def patch_webm_duration(path: Path, duration_sec: float) -> bool:
-    """Add Duration and Cues to Chrome's live-stream WebM so players can seek.
-
-    MediaRecorder omits both, so Chrome reports ``duration: Infinity`` and
-    ``seekable.length == 0``. We rewrite the EBML header in place: add a
-    Float64 Duration inside Info, index every SimpleBlock with a Cues entry,
-    and prepend a SeekHead pointing at Cues. No re-mux, no ffmpeg.
-    """
+def _progress(progress: Optional[Progress], frac: float, message: str, line: str = "") -> None:
+    if progress is None:
+        return
     try:
-        data = bytearray(path.read_bytes())
-        info_id = b"\x15\x49\xa9\x66"
-        idx = data.find(info_id)
-        if idx < 0:
-            return False
-        info_size, info_size_len = _read_vint(data, idx + 4)
-        info_body_start = idx + 4 + info_size_len
-        info_body_end = info_body_start + info_size
-        info_body = bytes(data[info_body_start:info_body_end])
+        progress(frac, message, line)
+    except Exception as exc:
+        # Any progress exception is treated as cancellation (spec).
+        raise CaptureCancelled(str(exc) or "cancelled") from exc
 
-        # TimecodeScale (Info / 0x2AD7B1), default 1 ms.
-        scale = 1_000_000
-        tc_idx = info_body.find(b"\x2a\xd7\xb1")
-        if tc_idx >= 0:
-            tc_size, tc_len = _read_vint(info_body, tc_idx + 3)
-            raw = info_body[tc_idx + 3 + tc_len: tc_idx + 3 + tc_len + tc_size]
-            if raw:
-                scale = int.from_bytes(raw, "big")
 
-        ticks = int(duration_sec * 1_000_000_000 / max(1, scale))
-        duration_element = b"\x44\x89\x88" + struct.pack(">d", float(ticks))
-
-        shift = 0
-        if info_body.find(b"\x44\x89") < 0:
-            new_size = info_size + len(duration_element)
-            new_bytes = _encode_vint(new_size, info_size_len)
-            if len(new_bytes) != info_size_len:
-                return False
-            data[idx + 4: idx + 4 + info_size_len] = new_bytes
-            data[info_body_end:info_body_end] = duration_element
-            shift = len(duration_element)
-
-        # Build a Cues element indexing every Cluster's first SimpleBlock.
-        cues = []
-        segment_idx = data.find(b"\x18\x53\x80\x67")
-        search_start = info_body_end + shift if segment_idx < 0 else segment_idx
-        seg_size, seg_len = _read_vint(data, segment_idx + 4) if segment_idx >= 0 else (0, 0)
-        seg_start = segment_idx + 4 + seg_len if segment_idx >= 0 else search_start
-        seg_end = min(seg_start + seg_size, len(data)) if segment_idx >= 0 else len(data)
-        search = bytes(data[seg_start:seg_end])
-
-        pos = 0
-        while True:
-            cpos = search.find(b"\x1f\x43\xb6\x75", pos)
-            if cpos < 0:
-                break
-            pos = cpos + 4
-            cluster_abs = seg_start + cpos
-            cluster_size, cluster_size_len = _read_vint(data, cluster_abs + 4)
-            cb_start = cluster_abs + 4 + cluster_size_len
-            cb_end = min(cb_start + cluster_size, len(data))
-            p = cb_start
-            first_block = first_time = None
-            # ClusterTimestamp (0xE7) is the cluster's base time; SimpleBlock
-            # timecodes are relative to it.
-            cluster_ts_idx = search.find(b"\xe7", cpos)
-            if cluster_ts_idx >= 0:
-                abs_ts = seg_start + cluster_ts_idx
-                ts_size, ts_len = _read_vint(data, abs_ts + 1)
-                if 0 < ts_size <= 8:
-                    first_time = int.from_bytes(bytes(data[abs_ts + 1 + ts_len:abs_ts + 1 + ts_len + ts_size]), "big", signed=False)
-            while p < cb_end - 4:
-                first = data[p]
-                if first >= 0x80:
-                    eid_len = 1
-                elif first >= 0x40:
-                    eid_len = 2
-                elif first >= 0x20:
-                    eid_len = 3
-                else:
-                    break
-                eid = bytes(data[p:p + eid_len])
-                size, sz_len = _read_vint(data, p + eid_len)
-                b_start = p + eid_len + sz_len
-                b_end = b_start + size
-                if b_end > len(data):
-                    break
-                if eid in (b"\xa3", b"\x3f\xb3"):
-                    first_block = b_start
-                    if first_time is None and b_end > b_start + 3:
-                        first_time = int.from_bytes(bytes(data[b_start + 1:b_start + 3]), "big", signed=True)
-                    break
-                p = b_end
-            if first_block is None or first_time is None:
-                continue
-            # CueClusterPosition is relative to the Segment data start.
-            cluster_pos_in_segment = cluster_abs - seg_start
-            cue_point = (
-                _ebml_element(b"\xb7", _encode_uint(first_time)) +
-                _ebml_element(b"\xf7", b"\x01") +  # CueTrack = 1
-                _ebml_element(b"\xf1", _encode_uint(cluster_pos_in_segment))
-            )
-            cues.append(_ebml_element(b"\xbb", cue_point))
-
-        if not cues:
-            return bool(shift)
-
-        cues_blob = _ebml_element(b"\x1c\x53\xbb\x6b", b"".join(cues))
-        # SeekHead goes at the very start of Segment data (Chrome only reads it
-        # there), Cues goes at the end. All positions are relative to Segment.
-        head_at = seg_start if segment_idx >= 0 else 0
-        base_cues_at = len(data) - head_at          # before SeekHead insertion
-        seek_id = b"\x1c\x53\xbb\x6b"              # Cues ID is itself a 4-byte VINT
-        seekhead = None
-        for _ in range(5):
-            cues_at = base_cues_at + (len(seekhead) if seekhead else 0)
-            seek_entry = (_ebml_element(b"\x4b", seek_id) +
-                          _ebml_element(b"\x4f", _encode_uint(cues_at)))
-            new_seekhead = _ebml_element(b"\x11\x4d\x9b\x74", seek_entry)
-            if seekhead is not None and len(new_seekhead) == len(seekhead):
-                seekhead = new_seekhead
-                break
-            seekhead = new_seekhead
-
-        data.extend(cues_blob)
-        data[head_at:head_at] = seekhead
-        if segment_idx >= 0:
-            new_seg_size = seg_size + len(cues_blob) + len(seekhead)
-            new_seg_bytes = _encode_vint(new_seg_size, seg_len)
-            if len(new_seg_bytes) == seg_len:
-                data[segment_idx + 4: segment_idx + 4 + seg_len] = new_seg_bytes
-        path.write_bytes(bytes(data))
-        return True
+def _clamp_limit(name: str, value: float, lo: float, hi: float, progress: Optional[Progress]) -> float:
+    try:
+        num = float(value)
     except Exception:
-        return False
+        num = lo
+    clamped = max(lo, min(hi, num))
+    if clamped != num:
+        msg = f"  note: {name} clamped from {value!r} to {clamped:g}"
+        log(msg.strip())
+        _progress(progress, 0.0, "Adjusting record limits…", msg)
+    return clamped
 
 
-def find_chrome(explicit: Optional[str] = None) -> str:
-    candidates = list(CHROME_CANDIDATES)
-    if explicit:
-        candidates.insert(0, explicit)
-    env = os.environ.get("WE_CHROME_PATH")
-    if env:
-        candidates.insert(0, env)
-    if sys.platform == "win32":
-        user = os.environ.get("USERNAME", "")
-        candidates = [c.format(user=user) if "{user}" in c else c for c in candidates]
-    for candidate in candidates:
-        if candidate and Path(candidate).is_file():
-            return candidate
-    which = shutil.which("google-chrome") or shutil.which("chrome") or shutil.which("chromium")
-    if which:
-        return which
-    raise CaptureError(
-        "Google Chrome was not found. Set WE_CHROME_PATH or configure the Chrome executable."
-    )
+def _cleanup_stale_chrome_profiles(max_age_sec: int = STALE_PROFILE_MAX_AGE_SEC) -> None:
+    """Best-effort cleanup of stale we-extract-chrome-* temp dirs."""
+    try:
+        tmp_root = Path(tempfile.gettempdir())
+    except Exception:
+        return
+    now = time.time()
+    try:
+        candidates = list(tmp_root.glob("we-extract-chrome-*"))
+    except Exception:
+        return
+    for p in candidates:
+        try:
+            if not p.is_dir():
+                continue
+            age = now - p.stat().st_mtime
+            if age < max_age_sec:
+                continue
+            shutil.rmtree(p, ignore_errors=True)
+        except Exception:
+            # Best-effort, never fatal.
+            continue
 
 
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
+def _rmtree_with_retries(path: Path, retries: int = 5, delay_sec: float = 0.2) -> None:
+    for attempt in range(retries):
+        try:
+            shutil.rmtree(path)
+            return
+        except FileNotFoundError:
+            return
+        except Exception:
+            if attempt == retries - 1:
+                # Final best-effort.
+                shutil.rmtree(path, ignore_errors=True)
+                return
+            time.sleep(delay_sec * (attempt + 1))
+
+
+def _etag_for_stat(st: os.stat_result) -> str:
+    mtime_ns = int(getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9)))
+    return f'"{mtime_ns:x}-{st.st_size:x}"'
+
+
+def _safe_unlink(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except Exception:
+        try:
+            if path.exists():
+                path.unlink()
+        except Exception:
+            pass
+
+
+# ---------------------------------------------------------------------------
+# A8: Static HTTP server with Range support
+# ---------------------------------------------------------------------------
 
 
 def make_static_handler(root: Path):
+    root_resolved = root.resolve()
+
     class StaticHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
         def log_message(self, fmt: str, *args: Any) -> None:
-            pass  # capture server stays quiet; progress goes through the job log
+            return  # capture server stays quiet; progress goes through logging
+
+        def _resolve_target(self) -> Optional[Tuple[Path, os.stat_result]]:
+            raw_path = unquote(urlparse(self.path).path)
+            rel = raw_path.lstrip("/") or "index.html"
+            target = (root / rel.replace("/", os.sep)).resolve()
+            if not is_within(target, root_resolved):
+                self.send_error(403)
+                return None
+            if target.is_dir():
+                target = target / "index.html"
+            if not target.is_file():
+                self.send_error(404)
+                return None
+            try:
+                st = target.stat()
+            except OSError:
+                self.send_error(404)
+                return None
+            return target, st
+
+        def _send_common_headers(self, ctype: str, etag: str) -> None:
+            self.send_header("Content-Type", ctype)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Cache-Control", "private, max-age=60")
+            self.send_header("ETag", etag)
 
         def do_GET(self) -> None:  # noqa: N802
             try:
-                from urllib.parse import unquote, urlparse
-                raw_path = unquote(urlparse(self.path).path)
-                rel = raw_path.lstrip("/") or "index.html"
-                target = (root / rel.replace("/", os.sep)).resolve()
-                if not target.is_relative_to(root.resolve()):
-                    self.send_error(403)
+                resolved = self._resolve_target()
+                if resolved is None:
                     return
-                if target.is_dir():
-                    target = target / "index.html"
-                if not target.is_file():
-                    self.send_error(404)
-                    return
-                size = target.stat().st_size
+                target, st = resolved
+                size = int(st.st_size)
                 ctype = MIME_TYPES.get(target.suffix.lower(), "application/octet-stream")
+                etag = _etag_for_stat(st)
+
+                inm = self.headers.get("If-None-Match")
+                if inm and inm.strip() == etag:
+                    self.send_response(304)
+                    self._send_common_headers(ctype, etag)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+
+                range_header = self.headers.get("Range")
+                if range_header:
+                    rng = decode_range(range_header, size)
+                    if rng is None:
+                        self.send_response(416)
+                        self._send_common_headers(ctype, etag)
+                        self.send_header("Content-Range", f"bytes */{size}")
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    start, end = rng
+                    length = end - start + 1
+                    self.send_response(206)
+                    self._send_common_headers(ctype, etag)
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+                    self.send_header("Content-Length", str(length))
+                    self.end_headers()
+                    if self.command == "HEAD":
+                        return
+                    with target.open("rb") as fh:
+                        fh.seek(start)
+                        remaining = length
+                        while remaining > 0:
+                            chunk = fh.read(min(64 * 1024, remaining))
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                            remaining -= len(chunk)
+                    return
+
                 self.send_response(200)
-                self.send_header("Content-Type", ctype)
+                self._send_common_headers(ctype, etag)
                 self.send_header("Content-Length", str(size))
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 if self.command == "HEAD":
                     return
@@ -357,7 +294,7 @@ def make_static_handler(root: Path):
                         if not chunk:
                             break
                         self.wfile.write(chunk)
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass
             except Exception:
                 try:
@@ -372,12 +309,13 @@ def make_static_handler(root: Path):
 
 
 class QuietThreadingHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+
     def handle_error(self, request: Any, client_address: Any) -> None:
         # Chrome aborts speculative/prefetch connections constantly; those
         # ConnectionResetErrors are harmless noise, not capture failures.
-        import sys as _sys
-        exc = _sys.exc_info()[1]
-        if not isinstance(exc, (ConnectionResetError, BrokenPipeError)):
+        exc = sys.exc_info()[1]
+        if not isinstance(exc, (ConnectionResetError, BrokenPipeError, ConnectionAbortedError)):
             super().handle_error(request, client_address)
 
 
@@ -391,31 +329,40 @@ class StaticServer:
     def __enter__(self) -> "StaticServer":
         handler = make_static_handler(self.root)
         self.server = QuietThreadingHTTPServer(("127.0.0.1", 0), handler)
-        self.server.daemon_threads = True
         self.port = int(self.server.server_address[1])
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True,
-                                       name="we-capture-http")
+        self.thread = threading.Thread(
+            target=self.server.serve_forever,
+            daemon=True,
+            name="we-capture-http",
+        )
         self.thread.start()
         return self
 
     def __exit__(self, *exc: Any) -> None:
         if self.server is not None:
-            self.server.shutdown()
-            self.server.server_close()
+            try:
+                self.server.shutdown()
+            except Exception:
+                pass
+            try:
+                self.server.server_close()
+            except Exception:
+                pass
             self.server = None
         if self.thread is not None:
             self.thread.join(timeout=3)
             self.thread = None
 
 
+# ---------------------------------------------------------------------------
 # Minimal CDP WebSocket client (stdlib only)
+# ---------------------------------------------------------------------------
 
 
 class CDPClient:
     """Tiny Chrome DevTools Protocol client over a single WebSocket connection."""
 
     def __init__(self, ws_url: str, timeout: float = 180.0):
-        from urllib.parse import urlparse
         parsed = urlparse(ws_url)
         if parsed.scheme not in ("ws", "wss"):
             raise CaptureError(f"unsupported CDP URL: {ws_url}")
@@ -426,6 +373,7 @@ class CDPClient:
         self.sock.settimeout(timeout)
         if parsed.scheme == "wss":
             import ssl
+
             self.sock = ssl.create_default_context().wrap_socket(self.sock, server_hostname=host)
         key = base64.b64encode(os.urandom(16)).decode("ascii")
         request = (
@@ -441,25 +389,30 @@ class CDPClient:
             if not chunk:
                 raise CaptureError("Chrome closed the WebSocket during handshake")
             response += chunk
-        if b"101" not in response.split(b"\r\n", 1)[0]:
-            raise CaptureError(f"WebSocket handshake failed: {response[:160]!r}")
-        self._buf = response.split(b"\r\n\r\n", 1)[1]
+            if len(response) > 65536:
+                raise CaptureError("Chrome WebSocket handshake response too large")
+        header_bytes, rest = response.split(b"\r\n\r\n", 1)
+        if b"101" not in header_bytes.split(b"\r\n", 1)[0]:
+            raise CaptureError(f"WebSocket handshake failed: {header_bytes[:160]!r}")
+        self._buf = bytearray(rest)
         self._next_id = 1
         self._events: List[Dict[str, Any]] = []
+        self._binding_chunks: List[bytes] = []
+        self._binding_lock = threading.Lock()
 
     def _recv_exact(self, n: int) -> bytes:
         while len(self._buf) < n:
             chunk = self.sock.recv(max(4096, n - len(self._buf)))
             if not chunk:
                 raise CaptureError("Chrome closed the WebSocket")
-            self._buf += chunk
-        out, self._buf = self._buf[:n], self._buf[n:]
+            self._buf.extend(chunk)
+        out = bytes(self._buf[:n])
+        del self._buf[:n]
         return out
 
-    def _send_frame(self, text: str) -> None:
-        payload = text.encode("utf-8")
+    def _send_frame(self, opcode: int, payload: bytes) -> None:
         mask = os.urandom(4)
-        header = bytearray([0x81])
+        header = bytearray([0x80 | (opcode & 0x0F)])
         n = len(payload)
         if n < 126:
             header.append(0x80 | n)
@@ -473,40 +426,103 @@ class CDPClient:
         masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
         self.sock.sendall(bytes(header) + masked)
 
-    def _recv_frame(self) -> str:
-        first = self._recv_exact(2)
-        opcode = first[0] & 0x0F
-        length = first[1] & 0x7F
-        if length == 126:
-            length = struct.unpack(">H", self._recv_exact(2))[0]
-        elif length == 127:
-            length = struct.unpack(">Q", self._recv_exact(8))[0]
-        masked = bool(first[1] & 0x80)
-        mask = self._recv_exact(4) if masked else b""
-        payload = self._recv_exact(length)
-        if masked:
-            payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
-        if opcode == 0x8:
-            raise CaptureError("Chrome closed the WebSocket connection")
-        if opcode == 0x9:  # ping -> pong
-            self._send_raw(0xA, payload)
-            return self._recv_frame()
-        return payload.decode("utf-8", errors="replace")
+    def _send_text(self, text: str) -> None:
+        self._send_frame(0x1, text.encode("utf-8"))
 
-    def _send_raw(self, opcode: int, payload: bytes) -> None:
-        header = bytearray([0x80 | opcode])
-        n = len(payload)
-        if n < 126:
-            header.append(n)
-        elif n < 65536:
-            header.append(126)
-            header.extend(struct.pack(">H", n))
-        else:
-            header.append(127)
-            header.extend(struct.pack(">Q", n))
-        mask = os.urandom(4)
-        header.extend(mask)
-        self.sock.sendall(bytes(header) + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+    def _send_pong(self, payload: bytes) -> None:
+        self._send_frame(0xA, payload)
+
+    def _recv_message(self) -> str:
+        """Receive one complete WebSocket message, handling fragmentation/control frames."""
+        fragments: List[bytes] = []
+        frag_opcode: Optional[int] = None
+        while True:
+            first2 = self._recv_exact(2)
+            fin = bool(first2[0] & 0x80)
+            opcode = first2[0] & 0x0F
+            masked = bool(first2[1] & 0x80)
+            length = first2[1] & 0x7F
+            if length == 126:
+                length = struct.unpack(">H", self._recv_exact(2))[0]
+            elif length == 127:
+                length = struct.unpack(">Q", self._recv_exact(8))[0]
+            mask = self._recv_exact(4) if masked else b""
+            payload = self._recv_exact(length)
+            if masked:
+                payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+
+            if opcode == 0x8:  # close
+                raise CaptureError("Chrome closed the WebSocket connection")
+            if opcode == 0x9:  # ping
+                self._send_pong(payload)
+                continue
+            if opcode == 0xA:  # pong
+                continue
+
+            if opcode == 0x0:  # continuation
+                if frag_opcode is None:
+                    # Unexpected continuation; ignore to be robust.
+                    continue
+                fragments.append(payload)
+                if fin:
+                    full = b"".join(fragments)
+                    op = frag_opcode
+                    fragments = []
+                    frag_opcode = None
+                    if op == 0x1:
+                        return full.decode("utf-8", errors="replace")
+                    # Ignore binary/non-text assembled messages.
+                    continue
+                continue
+
+            if opcode in (0x1, 0x2):  # text/binary
+                if fin:
+                    if opcode == 0x1:
+                        return payload.decode("utf-8", errors="replace")
+                    # Binary message; ignore.
+                    continue
+                frag_opcode = opcode
+                fragments = [payload]
+                continue
+
+            # Unknown opcode: ignore.
+
+    def _append_event(self, message: Dict[str, Any]) -> None:
+        self._events.append(message)
+        if len(self._events) > EVENTS_MAX:
+            # Drop oldest to keep memory bounded during long recordings.
+            drop = len(self._events) - EVENTS_MAX
+            del self._events[:drop]
+        if message.get("method") == "Runtime.bindingCalled":
+            params = message.get("params") or {}
+            if params.get("name") == CHUNK_BINDING:
+                payload = str(params.get("payload") or "")
+                if payload:
+                    # Payload is base64 for a single chunk, or a small JSON control.
+                    try:
+                        if payload.startswith("{"):
+                            obj = json.loads(payload)
+                            if obj.get("type") == "chunk" and obj.get("data"):
+                                data = base64.b64decode(str(obj["data"]))
+                            elif obj.get("type") == "end":
+                                data = b""
+                            else:
+                                data = b""
+                        else:
+                            data = base64.b64decode(payload)
+                    except Exception:
+                        data = b""
+                    if data:
+                        with self._binding_lock:
+                            self._binding_chunks.append(data)
+
+    def pop_binding_chunks(self) -> List[bytes]:
+        with self._binding_lock:
+            if not self._binding_chunks:
+                return []
+            chunks = self._binding_chunks
+            self._binding_chunks = []
+            return chunks
 
     def call(self, method: str, params: Optional[Dict[str, Any]] = None,
              timeout: Optional[float] = None) -> Dict[str, Any]:
@@ -514,21 +530,31 @@ class CDPClient:
         self._next_id += 1
         if timeout is not None:
             self.sock.settimeout(timeout)
-        self._send_frame(json.dumps({"id": msg_id, "method": method, "params": params or {}}))
+        self._send_text(json.dumps({"id": msg_id, "method": method, "params": params or {}}))
         deadline = time.monotonic() + (timeout or 180.0)
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise CaptureError(f"CDP {method} timed out")
-            self.sock.settimeout(remaining)
-            message = json.loads(self._recv_frame())
+            self.sock.settimeout(min(remaining, 30.0))
+            try:
+                raw = self._recv_message()
+            except socket.timeout:
+                # Keep waiting until overall deadline.
+                continue
+            try:
+                message = json.loads(raw)
+            except Exception:
+                continue
+            if not isinstance(message, dict):
+                continue
             if message.get("id") == msg_id:
                 if "error" in message:
-                    err = message["error"]
+                    err = message["error"] or {}
                     raise CaptureError(f"CDP {method} failed: {err.get('message', err)}")
                 return message.get("result") or {}
             if "method" in message:
-                self._events.append(message)
+                self._append_event(message)
 
     def close(self) -> None:
         try:
@@ -537,335 +563,678 @@ class CDPClient:
             pass
 
 
-# Browser control
-
-
-def wait_for_page(cdp: CDPClient, url: str, timeout: float = 90.0) -> None:
-    deadline = time.monotonic() + timeout
-    cdp.call("Page.enable")
-    cdp.call("Page.navigate", {"url": url})
-    while time.monotonic() < deadline:
-        cdp.call("Runtime.evaluate", {"expression": "document.readyState"}, timeout=5)
-        # Drain events from the evaluate round-trip.
-        for event in cdp._events[:]:
-            if event.get("method") == "Page.loadEventFired":
-                cdp._events.remove(event)
-                return
-        time.sleep(0.3)
-    raise CaptureError("the wallpaper page did not finish loading in time")
-
-
-def evaluate(cdp: CDPClient, expression: str, await_promise: bool = False,
+def evaluate(client: CDPClient, expression: str, await_promise: bool = False,
              timeout: Optional[float] = None) -> Any:
-    result = cdp.call("Runtime.evaluate", {
-        "expression": expression,
-        "awaitPromise": await_promise,
-        "returnByValue": True,
-    }, timeout=timeout)
+    result = client.call(
+        "Runtime.evaluate",
+        {
+            "expression": expression,
+            "returnByValue": True,
+            "awaitPromise": await_promise,
+        },
+        timeout=timeout,
+    )
     if "exceptionDetails" in result:
-        detail = result["exceptionDetails"]
-        text = detail.get("text", "")
-        exc = detail.get("exception", {}).get("description", "")
-        raise CaptureError(f"page script error: {text} {exc}".strip())
-    return result.get("result", {}).get("value")
+        details = result["exceptionDetails"]
+        exc = details.get("exception") or {}
+        text = exc.get("description") or details.get("text") or "evaluation failed"
+        raise CaptureError(text)
+    return (result.get("result") or {}).get("value")
 
 
-def build_capture_expression(props: Dict[str, Any], duration_ms: int, fps: int,
-                            bitrate: int) -> str:
-    """Build an async IIFE that records the wallpaper and returns base64 WebM."""
-    config_js = json.dumps({
-        "properties": props,
-        "durationMs": duration_ms,
-        "fps": fps,
-        "bitrate": bitrate,
-    }, ensure_ascii=False)
+def wait_for_page(client: CDPClient, url: str, timeout: float = 90.0) -> Dict[str, Any]:
+    nav = client.call("Page.navigate", {"url": url}, timeout=timeout)
+    error_text = str(nav.get("errorText") or "").strip()
+    if error_text:
+        raise CaptureError(f"page navigation failed: {error_text}")
+    deadline = time.monotonic() + timeout
+    last_state = ""
+    while time.monotonic() < deadline:
+        remaining = max(1.0, deadline - time.monotonic())
+        try:
+            state = evaluate(client, "document.readyState", timeout=min(remaining, 15.0))
+            last_state = str(state or "")
+            if last_state in ("interactive", "complete"):
+                return {"readyState": last_state}
+        except CaptureError:
+            pass
+        time.sleep(0.25)
+    raise CaptureError(f"page did not become ready (last readyState={last_state!r})")
 
-    return """
-(async () => {
-  const cfg = __CAPTURE_CONFIG__;
-  const before = [];
-  const all = () => Array.from(document.querySelectorAll('canvas'));
-  all().forEach((c) => before.push(c));
 
-  // Wait until a canvas exists (some apps build it asynchronously).
-  const deadline = performance.now() + 25000;
-  while (all().length === 0 && performance.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  const canvases = all();
-  if (!canvases.length) throw new Error('No canvas found in the web wallpaper');
+def find_chrome(explicit: Optional[str] = None) -> str:
+    """Resolve Chrome/Chromium/Edge/Brave via shared config discovery (A9)."""
+    info = detect_chrome(explicit)
+    if info.get("available") and info.get("path"):
+        return str(info["path"])
+    tried = info.get("tried") or []
+    detail = str(info.get("error") or "Chrome/Chromium/Edge/Brave not found")
+    if tried:
+        detail += f" Tried: {', '.join(str(t) for t in tried[:8])}"
+    raise CaptureError(detail)
 
-  // Pick the largest canvas: that is the rendered wallpaper stage.
-  const src = canvases.slice().sort((a, b) => (b.width * b.height) - (a.width * a.height))[0];
-  if (!src.width || !src.height) throw new Error('The wallpaper canvas has zero size');
+def build_capture_expression(duration_ms: int, fps: int, bitrate: int) -> str:
+    """Build the page-side recorder expression.
 
-  // Apply property preset through the host shim, if provided.
-  if (cfg.properties && Object.keys(cfg.properties).length) {
+    D7: chunks are streamed to Python via Runtime.addBinding (__weChunk) as they
+    arrive. Runtime.evaluate returns only small JSON metadata. No giant base64.
+    """
+    payload = json.dumps(
+        {
+            "durationMs": int(duration_ms),
+            "fps": int(fps),
+            "bitrate": int(bitrate),
+            "binding": CHUNK_BINDING,
+        },
+        ensure_ascii=False,
+    )
+    return r"""(async () => {
+  const CFG = __PAYLOAD__;
+  const BINDING = CFG.binding;
+  const send = (obj) => {
     try {
-      if (window.wallpaperPropertyListener) {
-        window.wallpaperPropertyListener.applyUserProperties(cfg.properties);
-      }
-      window.__WE_CAPTURE_PROPERTIES__ = cfg.properties;
-    } catch (e) {}
-  }
-
-  // Many web wallpapers start with an intro / "enter" overlay and do not
-  // initialise the 3D scene until it is dismissed. Engage it automatically.
-  const engageSelectors = [
-    '#skip', '.skip', '#enter', '.enter', '.start-button', '#start',
-    'button[id*="skip" i]', 'button[class*="skip" i]',
-    'button[id*="enter" i]', 'button[class*="enter" i]',
-  ];
-  for (const sel of engageSelectors) {
-    const btn = document.querySelector(sel);
-    if (!btn) continue;
-    try {
-      const visible = btn.getBoundingClientRect();
-      if (visible.width && visible.height) {
-        btn.click();
-        await new Promise((r) => setTimeout(r, 600));
-        break;
-      }
-    } catch (e) {}
-  }
-
-  // Wait (up to 20s) for the canvas to show real pixels instead of black.
-  const probe = document.createElement('canvas');
-  probe.width = 16; probe.height = 16;
-  const pctx = probe.getContext('2d', { willReadFrequently: true });
-  const hasContent = () => {
-    try {
-      pctx.clearRect(0, 0, 16, 16);
-      pctx.drawImage(src, 0, 0, 16, 16);
-      const px = pctx.getImageData(0, 0, 16, 16).data;
-      let sum = 0;
-      for (let i = 0; i < px.length; i += 4) sum += px[i] + px[i + 1] + px[i + 2];
-      return sum > 16 * 16 * 12;
-    } catch (e) { return false; }
+      const fn = window[BINDING];
+      if (typeof fn !== 'function') return false;
+      fn(JSON.stringify(obj));
+      return true;
+    } catch (e) {
+      return false;
+    }
   };
-  const contentDeadline = performance.now() + 20000;
-  while (!hasContent() && performance.now() < contentDeadline) {
-    await new Promise((r) => setTimeout(r, 250));
+  const b64FromBytes = (u8) => {
+    let s = '';
+    const step = 0x8000;
+    for (let i = 0; i < u8.length; i += step) {
+      const sub = u8.subarray(i, i + step);
+      s += String.fromCharCode.apply(null, sub);
+    }
+    return btoa(s);
+  };
+
+  const pickCanvas = () => {
+    const canvases = Array.from(document.querySelectorAll('canvas'));
+    if (!canvases.length) return null;
+    let best = null;
+    let bestScore = -1;
+    for (const c of canvases) {
+      const w = c.width || c.clientWidth || 0;
+      const h = c.height || c.clientHeight || 0;
+      const area = w * h;
+      let score = area;
+      let gl = null;
+      try { gl = c.getContext('webgl2') || c.getContext('webgl'); } catch (e) {}
+      if (gl) score += 1_000_000_000;
+      const r = c.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) score += 10_000_000;
+      if (score > bestScore) { bestScore = score; best = c; }
+    }
+    return best;
+  };
+
+  const src = pickCanvas();
+  if (!src) {
+    return { ok: false, error: 'No canvas element found. Wallpaper may not have loaded or may not use canvas/WebGL.' };
   }
 
-  // Let the scene settle after property changes / first load.
-  await new Promise((r) => setTimeout(r, 1200));
+  const width = src.width || src.clientWidth || 1920;
+  const height = src.height || src.clientHeight || 1080;
+  const out = document.createElement('canvas');
+  out.width = width;
+  out.height = height;
+  const ctx = out.getContext('2d', { alpha: false, desynchronized: true });
+  if (!ctx) {
+    return { ok: false, error: 'Failed to create 2D relay canvas.' };
+  }
 
-  const relay = document.createElement('canvas');
-  relay.width = src.width;
-  relay.height = src.height;
-  relay.style.cssText = 'position:fixed;left:-99999px;top:0;pointer-events:none';
-  document.body.appendChild(relay);
-  const ctx = relay.getContext('2d', { alpha: false });
-  if (!ctx) throw new Error('Could not create the 2D relay canvas');
-
-  let drawing = true;
-  let drawn = 0;
-  const drawLoop = () => {
-    if (!drawing) return;
-    try { ctx.drawImage(src, 0, 0, relay.width, relay.height); drawn++; }
-    catch (e) {}
-    requestAnimationFrame(drawLoop);
+  let drawnFrames = 0;
+  let running = true;
+  let lastDraw = 0;
+  const frameInterval = 1000 / Math.max(1, CFG.fps);
+  const draw = (ts) => {
+    if (!running) return;
+    if (!lastDraw || (ts - lastDraw) >= frameInterval - 1) {
+      try {
+        ctx.drawImage(src, 0, 0, width, height);
+        drawnFrames += 1;
+        lastDraw = ts;
+      } catch (e) {}
+    }
+    requestAnimationFrame(draw);
   };
-  requestAnimationFrame(drawLoop);
+  requestAnimationFrame(draw);
 
-  const stream = relay.captureStream(cfg.fps);
+  const stream = out.captureStream(Math.max(1, CFG.fps));
+  let mime = '';
   const mimeCandidates = [
     'video/webm;codecs=vp9',
     'video/webm;codecs=vp8',
-    'video/webm',
+    'video/webm'
   ];
-  const mime = mimeCandidates.find((m) =>
-    window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
-  if (!mime) throw new Error('MediaRecorder WebM encoding is not supported by this Chrome');
-
-  const recorder = new MediaRecorder(stream, {
-    mimeType: mime,
-    videoBitsPerSecond: cfg.bitrate,
-  });
-  const chunks = [];
-  recorder.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
-  const stopped = new Promise((resolve) => { recorder.onstop = resolve; });
-  recorder.start(500);
-
-  const started = performance.now();
-  await new Promise((r) => setTimeout(r, cfg.durationMs));
-  if (recorder.state !== 'inactive') recorder.stop();
-  await stopped;
-  drawing = false;
-  stream.getTracks().forEach((t) => t.stop());
-  relay.remove();
-
-  const blob = new Blob(chunks, { type: 'video/webm' });
-  if (!blob.size) throw new Error('Chrome produced an empty WebM recording');
-  const buf = await blob.arrayBuffer();
-  let binary = '';
-  const bytes = new Uint8Array(buf);
-  const CHUNK = 0x8000;
-  for (let i = 0; i < bytes.length; i += CHUNK) {
-    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+  for (const c of mimeCandidates) {
+    if (window.MediaRecorder && MediaRecorder.isTypeSupported(c)) { mime = c; break; }
   }
-  return {
-    base64: btoa(binary),
-    bytes: blob.size,
-    width: src.width,
-    height: src.height,
-    drawnFrames: drawn,
-    elapsedMs: Math.round(performance.now() - started),
-    mime: mime,
+  if (!mime) {
+    running = false;
+    return { ok: false, error: 'MediaRecorder WebM is not supported in this browser.' };
+  }
+
+  let recorder;
+  try {
+    recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: Math.max(100000, CFG.bitrate|0) });
+  } catch (e) {
+    running = false;
+    return { ok: false, error: 'Failed to create MediaRecorder: ' + (e && e.message ? e.message : String(e)) };
+  }
+
+  const startedAt = performance.now();
+  let bytesSent = 0;
+  let chunkCount = 0;
+  let recorderError = null;
+
+  recorder.onerror = (ev) => {
+    recorderError = (ev && ev.error && ev.error.message) ? ev.error.message : 'MediaRecorder error';
   };
-})()
-""".replace("__CAPTURE_CONFIG__", config_js)
+
+  recorder.ondataavailable = async (ev) => {
+    if (!ev.data || !ev.data.size) return;
+    try {
+      const buf = await ev.data.arrayBuffer();
+      const u8 = new Uint8Array(buf);
+      const b64 = b64FromBytes(u8);
+      send({ type: 'chunk', data: b64 });
+      bytesSent += u8.length;
+      chunkCount += 1;
+    } catch (e) {
+      recorderError = 'Failed to serialize recorder chunk: ' + (e && e.message ? e.message : String(e));
+    }
+  };
+
+  const stopped = new Promise((resolve) => {
+    recorder.onstop = () => resolve();
+  });
+
+  recorder.start(250);
+  await new Promise(r => setTimeout(r, Math.max(1, CFG.durationMs|0)));
+  running = false;
+
+  try {
+    if (recorder.state !== 'inactive') recorder.stop();
+  } catch (e) {}
+  await stopped;
+
+  const elapsedMs = Math.round(performance.now() - startedAt);
+  send({ type: 'end', chunks: chunkCount, bytes: bytesSent, drawnFrames, width, height, elapsedMs, error: recorderError });
+  return {
+    ok: !recorderError,
+    error: recorderError,
+    width, height,
+    elapsedMs,
+    drawnFrames,
+    bytesSent,
+    chunkCount,
+    mime
+  };
+})()""".replace("__PAYLOAD__", payload)
 
 
-def record_wallpaper(folder: Path, output_path: Path, progress: Progress,
-                     *, duration_sec: float = 12.0, fps: int = 30,
-                     bitrate_mbps: float = 8.0, start_delay_sec: float = 2.0,
-                     properties: Optional[Dict[str, Any]] = None,
-                     chrome_path: Optional[str] = None,
-                     entry_file: Optional[str] = None) -> Dict[str, Any]:
-    """Render and record a web wallpaper to a WebM file.
+def _kill_chrome_process(proc: Optional[subprocess.Popen[Any]]) -> None:
+    if proc is None:
+        return
+    pid = proc.pid
+    try:
+        if sys.platform == "win32":
+            subprocess.run(
+                ["taskkill", "/PID", str(pid), "/T", "/F"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        else:
+            try:
+                os.killpg(os.getpgid(pid), signal.SIGTERM)
+            except Exception:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                try:
+                    os.killpg(os.getpgid(pid), signal.SIGKILL)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+                try:
+                    proc.wait(timeout=5)
+                except Exception:
+                    pass
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    try:
+        proc.poll()
+    except Exception:
+        pass
 
-    Returns a small result dict describing the recorded stream.
-    """
-    folder = Path(folder).expanduser().resolve()
+
+def _launch_chrome(args: List[str]) -> subprocess.Popen[Any]:
+    kwargs: Dict[str, Any] = {
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+    }
+    if sys.platform == "win32":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    else:
+        kwargs["start_new_session"] = True
+    return subprocess.Popen(args, **kwargs)
+
+
+def _wait_for_cdp(port: int, proc: subprocess.Popen[Any], timeout_sec: float = 30.0) -> List[Dict[str, Any]]:
+    deadline = time.monotonic() + timeout_sec
+    last_err: Optional[Exception] = None
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise CaptureError(f"Chrome exited early with code {proc.returncode}")
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=2) as response:
+                targets = json.loads(response.read().decode("utf-8"))
+            if isinstance(targets, list) and targets:
+                return targets
+        except (urllib.error.URLError, OSError, ValueError, json.JSONDecodeError) as exc:
+            last_err = exc
+        time.sleep(0.3)
+    if last_err:
+        raise CaptureError(f"Chrome's debugging endpoint did not start: {last_err}")
+    raise CaptureError("Chrome's debugging endpoint did not start")
+
+
+def _build_chrome_args(chrome: str, profile_dir: Path, debug_port: int, offline_mode: bool,
+                       disable_gpu_sandbox: bool, disable_gpu: bool = False) -> List[str]:
+    args = [
+        chrome,
+        f"--remote-debugging-port={debug_port}",
+        f"--user-data-dir={profile_dir}",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-background-networking",
+        "--disable-background-timer-throttling",
+        "--disable-breakpad",
+        "--disable-component-update",
+        "--disable-renderer-backgrounding",
+        "--autoplay-policy=no-user-gesture-required",
+        "--mute-audio",
+        "--hide-scrollbars",
+        "--window-size=1920,1080",
+    ]
+    if offline_mode:
+        args.append("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")
+    if disable_gpu_sandbox:
+        args.append("--disable-gpu-sandbox")
+    if disable_gpu:
+        # Some Windows/headless GPU stacks never deliver canvas capture frames;
+        # software compositing makes MediaRecorder produce data.
+        args.append("--disable-gpu")
+    args.append("--headless=new")
+    args.append("about:blank")
+    return args
+
+
+def _write_part_file(part_path: Path, client: CDPClient, stop_event: threading.Event) -> None:
+    part_path.parent.mkdir(parents=True, exist_ok=True)
+    with part_path.open("ab") as fh:
+        while not stop_event.is_set():
+            chunks = client.pop_binding_chunks()
+            if chunks:
+                for chunk in chunks:
+                    fh.write(chunk)
+                fh.flush()
+            else:
+                time.sleep(0.05)
+        for chunk in client.pop_binding_chunks():
+            fh.write(chunk)
+        fh.flush()
+
+def _record_once(
+    folder: Path,
+    output_path: Path,
+    progress: Progress,
+    *,
+    duration_sec: float = 15,
+    fps: int = 30,
+    bitrate_mbps: float = 8,
+    start_delay_sec: float = 2,
+    properties: Optional[Dict[str, Any]] = None,
+    chrome_path: Optional[str] = None,
+    entry_file: Optional[str] = None,
+    offline_mode: bool = False,
+    disable_gpu: bool = False,
+) -> Dict[str, Any]:
+    """Single capture attempt; ``record_wallpaper`` wraps this with a GPU fallback."""
+    folder = Path(folder).resolve()
+    output_path = Path(output_path)
     if not folder.is_dir():
         raise CaptureError(f"wallpaper folder not found: {folder}")
 
-    entry = str(entry_file or "index.html").replace("\\", "/").lstrip("/")
-    if not (folder / entry).is_file():
-        matches = [p.name for p in folder.glob("*.html")]
-        if matches:
-            entry = matches[0]
-        else:
-            raise CaptureError(f"no HTML entry file found in {folder}")
-    if not (folder / entry).is_file():
-        raise CaptureError(f"entry file not found: {entry}")
+    # A10: validate/clamp limits with explicit notes.
+    duration_sec = _clamp_limit("durationSec", duration_sec, MIN_DURATION_SEC, MAX_DURATION_SEC, progress)
+    fps_i = int(_clamp_limit("fps", fps, MIN_FPS, MAX_FPS, progress))
+    bitrate_mbps_f = float(_clamp_limit("bitrateMbps", bitrate_mbps, MIN_BITRATE_MBPS, MAX_BITRATE_MBPS, progress))
+    start_delay_sec = float(_clamp_limit("startDelaySec", start_delay_sec, MIN_START_DELAY_SEC, MAX_START_DELAY_SEC, progress))
 
-    duration_sec = max(1.0, min(600.0, float(duration_sec)))
-    fps = max(1, min(60, int(fps)))
-    bitrate = max(500_000, min(80_000_000, int(float(bitrate_mbps) * 1_000_000)))
-    start_delay_ms = max(0, min(120_000, int(float(start_delay_sec) * 1000)))
+    if entry_file:
+        entry = (folder / entry_file).resolve()
+        if not is_within(entry, folder) or not entry.is_file():
+            raise CaptureError(f"entry file not found in wallpaper folder: {entry_file}")
+        rel_entry = entry.relative_to(folder).as_posix()
+    else:
+        index = folder / "index.html"
+        if not index.is_file():
+            # Try common alternatives.
+            candidates = [p for p in folder.iterdir() if p.suffix.lower() in (".html", ".htm") and p.is_file()]
+            if not candidates:
+                raise CaptureError(f"no index.html found in {folder}")
+            index = sorted(candidates, key=lambda p: p.name.lower())[0]
+        rel_entry = index.relative_to(folder).as_posix()
 
     chrome = find_chrome(chrome_path)
-    progress(0.05, "Starting local wallpaper server…", f"  serving {folder.name}")
+    _cleanup_stale_chrome_profiles()
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    part_path = output_path.with_name(output_path.name + ".part")
+    _safe_unlink(part_path)
 
     profile_dir = Path(tempfile.mkdtemp(prefix="we-extract-chrome-"))
-    chrome_proc: Optional[subprocess.Popen] = None
+    chrome_proc: Optional[subprocess.Popen[Any]] = None
     client: Optional[CDPClient] = None
-    try:
-        with StaticServer(folder) as static:
-            debug_port = _free_port()
-            url = f"http://127.0.0.1:{static.port}/{entry}"
+    writer_stop = threading.Event()
+    writer_thread: Optional[threading.Thread] = None
+    success = False
 
-            args = [
-                chrome,
-                f"--remote-debugging-port={debug_port}",
-                f"--user-data-dir={profile_dir}",
-                "--no-first-run", "--no-default-browser-check",
-                "--disable-sync", "--disable-extensions",
-                "--autoplay-policy=no-user-gesture-required",
-                "--disable-background-timer-throttling",
-                "--disable-backgrounding-occluded-windows",
-                "--disable-renderer-backgrounding",
-                "--enable-webgl", "--ignore-gpu-blocklist",
-                "--window-position=-2400,-2400",
-                "--window-size=1280,720",
-                "about:blank",
-            ]
-            if sys.platform == "win32":
-                args.append("--disable-gpu-sandbox")
-            progress(0.1, "Launching Chrome…", f"  {Path(chrome).name}")
-            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
-            chrome_proc = subprocess.Popen(
-                args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                creationflags=creationflags,
-            )
-
-            # Wait for the debugger endpoint.
-            deadline = time.monotonic() + 30
-            targets: List[Dict[str, Any]] = []
-            while time.monotonic() < deadline:
-                try:
-                    with urllib.request.urlopen(
-                        f"http://127.0.0.1:{debug_port}/json/list", timeout=2
-                    ) as response:
-                        targets = json.loads(response.read().decode("utf-8"))
-                    if targets:
-                        break
-                except (urllib.error.URLError, OSError, ValueError):
-                    pass
-                time.sleep(0.3)
-            if not targets:
-                raise CaptureError("Chrome's debugging endpoint did not start")
-            page = next((t for t in targets if t.get("type") == "page"), targets[0])
-            ws_url = page.get("webSocketDebuggerUrl")
-            if not ws_url:
-                raise CaptureError("Chrome did not provide a page WebSocket URL")
-
-            client = CDPClient(ws_url, timeout=max(180.0, duration_sec * 4 + 60))
-            client.call("Page.enable")
-            client.call("Runtime.enable")
-            client.call("Page.addScriptToEvaluateOnNewDocument", {"source": PRESERVE_HOOK})
-            # Wallpaper Engine web wallpapers install their own host-API shim
-            # when served outside the real host; do not inject ours over it.
-            evaluate(client, "window.__WE_CAPTURE_PROPERTIES__ = " +
-                     json.dumps(properties or {}, ensure_ascii=False) + ";")
-
-            progress(0.2, "Loading wallpaper…", f"  {entry}")
-            wait_for_page(client, url, timeout=90)
-
-            if start_delay_ms:
-                progress(0.28, "Letting the scene initialize…",
-                         f"  waiting {start_delay_ms / 1000:.1f}s")
-                time.sleep(start_delay_ms / 1000.0)
-
-            progress(0.38, "Recording WebM…",
-                     f"  {duration_sec:.1f}s @ {fps}fps, ~{bitrate_mbps:g} Mbps")
-            expression = build_capture_expression(
-                properties or {}, int(duration_sec * 1000), fps, bitrate
-            )
-            result = evaluate(client, expression, await_promise=True,
-                             timeout=max(180.0, duration_sec * 4 + 60))
-            if not isinstance(result, dict) or not result.get("base64"):
-                raise CaptureError("the recorder returned no video data")
-
-            progress(0.9, "Saving recording…", "  encoding complete")
-            output_path = Path(output_path).expanduser()
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            blob = base64.b64decode(result["base64"])
-            if not blob.startswith(b"\x1a\x45\xdf\xa3"):
-                raise CaptureError("the recorded data is not a valid WebM file")
-            output_path.write_bytes(blob)
-            elapsed = round(float(result.get("elapsedMs") or 0) / 1000.0, 2)
-            # MediaRecorder streams WebM without a Duration, which makes players
-            # report an infinite length and refuse to seek. Patch it in place.
-            duration_patched = patch_webm_duration(output_path, elapsed)
-
-            meta = {
-                "bytes": len(blob),
-                "width": int(result.get("width") or 0),
-                "height": int(result.get("height") or 0),
-                "durationSec": elapsed,
-                "durationPatched": duration_patched,
-                "drawnFrames": int(result.get("drawnFrames") or 0),
-                "fps": fps,
-                "output": str(output_path),
-                "entryFile": entry,
-            }
-            progress(1.0, "Recording complete", f"  saved {output_path.name}")
-            return meta
-    finally:
-        if client is not None:
-            client.close()
-        if chrome_proc is not None:
+    def cleanup() -> None:
+        nonlocal client, chrome_proc, writer_thread
+        writer_stop.set()
+        if writer_thread is not None:
             try:
-                chrome_proc.terminate()
-                try:
-                    chrome_proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    chrome_proc.kill()
-                    chrome_proc.wait(timeout=5)
+                writer_thread.join(timeout=10)
             except Exception:
                 pass
-        shutil.rmtree(profile_dir, ignore_errors=True)
+            writer_thread = None
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
+            client = None
+        if chrome_proc is not None:
+            _kill_chrome_process(chrome_proc)
+            chrome_proc = None
+        _rmtree_with_retries(profile_dir)
+        if not success:
+            _safe_unlink(part_path)
+
+    try:
+        _progress(progress, 0.02, "Locating Chrome…", f"  chrome: {chrome}")
+        log(f"capture: chrome={chrome}")
+
+        # C6: no --disable-gpu-sandbox by default; retry once with it on launch failure.
+        debug_port = 0
+        launch_attempts = [False, True]
+        last_launch_err: Optional[Exception] = None
+        for disable_gpu_sandbox in launch_attempts:
+            # Pick a free port.
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.bind(("127.0.0.1", 0))
+                debug_port = int(s.getsockname()[1])
+            args = _build_chrome_args(chrome, profile_dir, debug_port, offline_mode, disable_gpu_sandbox, disable_gpu)
+            log(f"capture: launching chrome (gpu_sandbox_disabled={disable_gpu_sandbox}) port={debug_port}")
+            chrome_proc = _launch_chrome(args)
+            try:
+                _wait_for_cdp(debug_port, chrome_proc, timeout_sec=30.0)
+                last_launch_err = None
+                break
+            except Exception as exc:
+                last_launch_err = exc
+                log(f"capture: chrome launch/CDP wait failed: {exc}")
+                _kill_chrome_process(chrome_proc)
+                chrome_proc = None
+                if not disable_gpu_sandbox:
+                    _progress(progress, 0.05, "Retrying Chrome launch…", "  note: retrying with --disable-gpu-sandbox")
+                    continue
+                raise CaptureError(f"Chrome launch failed: {exc}") from exc
+        if last_launch_err is not None:
+            raise CaptureError(f"Chrome launch failed: {last_launch_err}")
+
+        assert chrome_proc is not None
+        targets = _wait_for_cdp(debug_port, chrome_proc, timeout_sec=30.0)
+        page_target = None
+        for t in targets:
+            if t.get("type") == "page" and t.get("webSocketDebuggerUrl"):
+                page_target = t
+                break
+        if page_target is None:
+            # Create a page target via CDP HTTP endpoint.
+            try:
+                req = urllib.request.Request(f"http://127.0.0.1:{debug_port}/json/new?about:blank", method="PUT")
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    page_target = json.loads(resp.read().decode("utf-8"))
+            except Exception:
+                page_target = targets[0]
+        ws_url = str(page_target.get("webSocketDebuggerUrl") or "")
+        if not ws_url:
+            raise CaptureError("Chrome page target missing webSocketDebuggerUrl")
+
+        client = CDPClient(ws_url, timeout=max(180.0, duration_sec + 120.0))
+        client.call("Runtime.enable")
+        client.call("Page.enable")
+        client.call("Network.enable")
+        try:
+            client.call("Runtime.addBinding", {"name": CHUNK_BINDING})
+        except Exception as exc:
+            raise CaptureError(f"failed to register CDP binding: {exc}") from exc
+
+        # Inject preserveDrawingBuffer hook.
+        client.call("Page.addScriptToEvaluateOnNewDocument", {"source": PRESERVE_HOOK})
+
+        with StaticServer(folder) as srv:
+            page_url = f"http://127.0.0.1:{srv.port}/{rel_entry}"
+            _progress(progress, 0.1, "Loading wallpaper…", f"  url: {page_url}")
+            log(f"capture: navigate {page_url}")
+            wait_for_page(client, page_url, timeout=90.0)
+
+            if start_delay_sec > 0:
+                _progress(progress, 0.15, "Waiting for wallpaper to settle…", f"  delay: {start_delay_sec:g}s")
+                # Sleep in small increments to honor cancellation via progress callback? 
+                # progress may be called periodically by caller; we also call it ourselves.
+                waited = 0.0
+                step = 0.25
+                while waited < start_delay_sec:
+                    time.sleep(min(step, start_delay_sec - waited))
+                    waited += step
+                    _progress(progress, 0.15 + 0.1 * min(1.0, waited / max(start_delay_sec, 0.001)), "Waiting for wallpaper to settle…")
+
+            # D8: blank-canvas probe before recording.
+            probe_deadline = time.monotonic() + min(20.0, max(5.0, start_delay_sec + 5.0))
+            probe_ok = False
+            while time.monotonic() < probe_deadline:
+                try:
+                    probe = evaluate(client, r"""(() => {
+                        const canvases = Array.from(document.querySelectorAll('canvas'));
+                        for (const c of canvases) {
+                          const w = c.width||c.clientWidth||0, h=c.height||c.clientHeight||0;
+                          if (w < 2 || h < 2) continue;
+                          try {
+                            const gl = c.getContext('webgl2') || c.getContext('webgl');
+                            if (gl) {
+                              const px = new Uint8Array(4);
+                              gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+                              if (px[3] !== 0 || px[0] !== 0 || px[1] !== 0 || px[2] !== 0) return {ok:true, kind:'webgl'};
+                            }
+                          } catch (e) {}
+                          try {
+                            const ctx = c.getContext('2d');
+                            if (ctx) {
+                              const d = ctx.getImageData(0, 0, 1, 1).data;
+                              if (d[3] !== 0 || d[0] !== 0 || d[1] !== 0 || d[2] !== 0) return {ok:true, kind:'2d'};
+                            }
+                          } catch (e) {}
+                        }
+                        return {ok:false};
+                    })()""", timeout=10.0)
+                    if isinstance(probe, dict) and probe.get("ok"):
+                        probe_ok = True
+                        break
+                except Exception:
+                    pass
+                time.sleep(0.5)
+            if not probe_ok:
+                raise CaptureError(
+                    "Canvas stayed blank until probe deadline. The wallpaper may require WebGL, "
+                    "may not have loaded, or may be incompatible with headless capture."
+                )
+
+            _progress(progress, 0.3, "Recording…", f"  {duration_sec:g}s @ {fps_i}fps")
+            writer_stop.clear()
+            writer_thread = threading.Thread(target=_write_part_file, args=(part_path, client, writer_stop), daemon=True, name="we-capture-writer")
+            writer_thread.start()
+
+            expr = build_capture_expression(int(duration_sec * 1000), fps_i, int(bitrate_mbps_f * 1_000_000))
+            eval_timeout = max(120.0, duration_sec + 120.0)
+            result = evaluate(client, expr, await_promise=True, timeout=eval_timeout)
+
+            writer_stop.set()
+            writer_thread.join(timeout=30)
+            writer_thread = None
+
+            if not isinstance(result, dict):
+                raise CaptureError("Recorder returned invalid result")
+            if not result.get("ok"):
+                err = str(result.get("error") or "recording failed")
+                raise CaptureError(err)
+
+            drawn_frames = int(result.get("drawnFrames") or 0)
+            width = int(result.get("width") or 0)
+            height = int(result.get("height") or 0)
+            min_frames = max(1, int(fps_i * float(duration_sec) * 0.2))
+            if drawn_frames < min_frames:
+                raise CaptureError(
+                    f"Recording produced too few frames ({drawn_frames} < {min_frames}). "
+                    "The wallpaper may require WebGL, may not have loaded, or may be incompatible with headless capture."
+                )
+
+            if not part_path.is_file() or part_path.stat().st_size <= 0:
+                raise CaptureError("Recording produced no output data")
+
+            # Move .part to final output atomically.
+            _progress(progress, 0.9, "Finalizing video…")
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(part_path, output_path)
+
+            duration_patched = False
+            try:
+                duration_patched = bool(patch_webm_duration(output_path, float(duration_sec)))
+            except Exception as exc:
+                log(f"capture: duration patch failed: {exc}")
+                duration_patched = False
+
+            size_bytes = output_path.stat().st_size if output_path.exists() else 0
+            result_obj: Dict[str, Any] = {
+                "durationSec": float(duration_sec),
+                "durationPatched": bool(duration_patched),
+                "drawnFrames": drawn_frames,
+                "fps": fps_i,
+                "output": str(output_path),
+                "entryFile": rel_entry,
+                "width": width,
+                "height": height,
+                "bytes": int(size_bytes),
+            }
+            success = True
+            _progress(progress, 1.0, "Recording complete", f"  output: {output_path}")
+            log(f"capture: complete output={output_path} bytes={size_bytes} frames={drawn_frames} patched={duration_patched}")
+            return result_obj
+
+    except CaptureCancelled:
+        log("capture: cancelled")
+        cleanup()
+        raise
+    except Exception as exc:
+        log(f"capture: failed: {exc}")
+        cleanup()
+        raise
+    finally:
+        # Ensure cleanup if not already done via success path? cleanup handles idempotence mostly.
+        if not success:
+            try:
+                cleanup()
+            except Exception:
+                pass
+        else:
+            # On success, still clean chrome/profile; but don't delete output.
+            try:
+                writer_stop.set()
+                if writer_thread is not None:
+                    writer_thread.join(timeout=10)
+            except Exception:
+                pass
+            try:
+                if client is not None:
+                    client.close()
+            except Exception:
+                pass
+            try:
+                if chrome_proc is not None:
+                    _kill_chrome_process(chrome_proc)
+            except Exception:
+                pass
+            try:
+                _rmtree_with_retries(profile_dir)
+            except Exception:
+                pass
+
+
+def record_wallpaper(
+    folder: Path,
+    output_path: Path,
+    progress: Progress,
+    *,
+    duration_sec: float = 15,
+    fps: int = 30,
+    bitrate_mbps: float = 8,
+    start_delay_sec: float = 2,
+    properties: Optional[Dict[str, Any]] = None,
+    chrome_path: Optional[str] = None,
+    entry_file: Optional[str] = None,
+    offline_mode: bool = False,
+) -> Dict[str, Any]:
+    """Record a web wallpaper folder to a WebM file.
+
+    Public API preserved for extract.py/server.py callers. Some Windows/headless
+    GPU configurations deliver canvas-capture frames to MediaRecorder as empty
+    data, so a single retry runs with ``--disable-gpu`` when the first attempt
+    produced no bytes at all.
+    """
+    common = dict(
+        duration_sec=duration_sec,
+        fps=fps,
+        bitrate_mbps=bitrate_mbps,
+        start_delay_sec=start_delay_sec,
+        properties=properties,
+        chrome_path=chrome_path,
+        entry_file=entry_file,
+        offline_mode=offline_mode,
+    )
+    try:
+        return _record_once(folder, output_path, progress, **common)
+    except CaptureError as exc:
+        if "no output data" not in str(exc):
+            raise
+        log("capture: empty MediaRecorder data with GPU enabled; retrying with --disable-gpu")
+        _progress(progress, 0.3, "Retrying capture without GPU\u2026",
+                  "  note: software compositing (--disable-gpu)")
+        return _record_once(folder, output_path, progress, disable_gpu=True, **common)
