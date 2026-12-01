@@ -7,8 +7,6 @@ import json
 import tempfile
 import threading
 import unittest
-import urllib.error
-import urllib.request
 from pathlib import Path
 from unittest import mock
 
@@ -202,7 +200,7 @@ class ServerTests(unittest.TestCase):
                 "files": [{"name": "../outside-secret.txt", "size": 6, "kind": "other"}],
                 "previewIndex": 0,
             }
-        status, _headers, _body = self._get(f"/api/preview/wp2/0")
+        status, _headers, _body = self._get("/api/preview/wp2/0")
         self.assertIn(status, (403, 404))
 
     def test_head_request_has_no_body(self) -> None:
@@ -258,6 +256,62 @@ class ServerTests(unittest.TestCase):
                     break
                 threading.Event().wait(0.02)
             self.assertEqual(json.loads(raw)["state"], "cancelled")
+
+
+class RunServerTests(unittest.TestCase):
+    """Runtime wiring checks that do not need a real socket."""
+
+    def test_run_server_opens_the_gui_browser(self) -> None:
+        opened: list[str] = []
+
+        class FakeServer:
+            server_address = ("127.0.0.1", 9123)
+
+            def serve_forever(self) -> None:
+                pass
+
+            def server_close(self) -> None:
+                pass
+
+        fake_cfg = {
+            "steamPaths": [],
+            "outputDir": None,
+            "ffmpegPath": None,
+            "ffmpeg": {"available": False, "path": None, "version": None},
+            "record": {
+                "durationSec": 15,
+                "fps": 30,
+                "bitrateMbps": 8,
+                "startDelaySec": 2,
+                "chromePath": None,
+                "chrome": {"available": False, "path": None},
+                "offlineMode": False,
+            },
+        }
+        with mock.patch.object(servermod.cfgmod, "load_config", return_value=dict(fake_cfg)), \
+                mock.patch.object(servermod, "make_server", return_value=FakeServer()), \
+                mock.patch.object(servermod.webbrowser, "open", side_effect=lambda url: opened.append(url)):
+            servermod.run_server(port=9123, no_browser=False)
+        self.assertEqual(len(opened), 1)
+        self.assertIn("127.0.0.1:9123", opened[0])
+
+    def test_run_server_no_browser_opens_nothing(self) -> None:
+        opened: list[str] = []
+
+        class FakeServer:
+            server_address = ("127.0.0.1", 9124)
+
+            def serve_forever(self) -> None:
+                pass
+
+            def server_close(self) -> None:
+                pass
+
+        with mock.patch.object(servermod.cfgmod, "load_config", return_value={"record": {}}), \
+                mock.patch.object(servermod, "make_server", return_value=FakeServer()), \
+                mock.patch.object(servermod.webbrowser, "open", side_effect=lambda url: opened.append(url)):
+            servermod.run_server(port=9124, no_browser=True)
+        self.assertEqual(opened, [])
 
 
 if __name__ == "__main__":

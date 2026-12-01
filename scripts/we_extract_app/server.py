@@ -9,19 +9,17 @@ import re
 import secrets
 import subprocess
 import sys
-import threading
-import time
-from http import HTTPStatus
+import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 from urllib.parse import unquote, urlparse
 
 from . import config as cfgmod
 from . import extract as extractmod
 from . import scan as scanmod
 from .jobs import JobCancelled
-from .shared import PORT, ROOT_DIR, VERSION, WEB_DIR, decode_range, is_within, log, safe_name
+from .shared import PORT, VERSION, WEB_DIR, decode_range, is_within, log
 from .state import CONFIG, JOBS, STATE_LOCK, WALLPAPERS
 
 try:
