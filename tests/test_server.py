@@ -100,6 +100,18 @@ class ServerTests(unittest.TestCase):
         self.assertIn("config", payload)
         self.assertIn("version", payload)
 
+    def test_api_config_keeps_flat_backward_compatible_shape(self) -> None:
+        # 1.0 web/app.js reads config.steamPaths/outputDir/record/ffmpeg at the top
+        # level; the nested {"config": ...} wrapper is for newer callers.
+        status, _headers, body = self._get("/api/config")
+        self.assertEqual(status, 200)
+        payload = json.loads(body)
+        for key in ("steamPaths", "outputDir", "record", "ffmpeg", "version"):
+            self.assertIn(key, payload)
+        self.assertEqual(payload["steamPaths"], payload["config"]["steamPaths"])
+        self.assertEqual(payload["record"], payload["config"]["record"])
+        self.assertEqual(payload["version"], servermod.VERSION)
+
     def test_wallpapers_payload_omits_full_files(self) -> None:
         status, _headers, body = self._get("/api/wallpapers")
         self.assertEqual(status, 200)

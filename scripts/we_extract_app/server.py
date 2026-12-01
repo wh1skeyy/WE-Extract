@@ -337,7 +337,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/config":
             with STATE_LOCK:
                 safe_cfg = json.loads(json.dumps(CONFIG))
-            self._send_json(200, {"config": safe_cfg, "version": VERSION, "platform": sys.platform})
+            # Backward compatibility: 1.0 /api/config returned the config fields at the
+            # top level (version/platform alongside). Keep that flat shape for web/app.js
+            # and also expose the nested {"config": ...} wrapper used by newer callers.
+            payload = dict(safe_cfg)
+            payload.update({"config": safe_cfg, "version": VERSION, "platform": sys.platform})
+            self._send_json(200, payload)
             return
 
         if path == "/api/wallpapers":
