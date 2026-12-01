@@ -1,6 +1,7 @@
 ---
-title: Extraction & Recording
+title: Usage
 description: How copy, packed, convert, and record modes behave.
+order: 2
 ---
 
 ## Scan and classification

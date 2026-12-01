@@ -1,6 +1,7 @@
 ---
-title: Getting Started
-description: Install prerequisites and run WE-Extract locally.
+title: Getting started
+description: Prerequisites, install, and first local run.
+order: 1
 ---
 
 ## Prerequisites
@@ -52,15 +53,12 @@ Useful flags: `--no-browser`, `--scan`, `--port <n>`, `--verbose`.
 3. Click **Scan**.
 4. Select wallpapers and choose Extract or Record.
 
-![WE-Extract UI](../../../assets/preview-ui.png)
+![WE-Extract UI](images/preview-ui.png)
 
 ## Configuration
 
-WE-Extract stores local config at `~/.we_extract_config.json` in your home directory. The config includes Steam paths, output directory, ffmpeg path, and record defaults (including the opt-in offline mode).
-
-Environment variable:
-
-- `WE_CHROME_PATH` - override Chrome/Chromium/Edge/Brave path for Record mode (a path chosen in the UI takes priority).
+WE-Extract stores local config at `~/.we_extract_config.json` in your home directory. See
+[Configuration](configuration.md) for every key, and [Troubleshooting](troubleshooting.md) if a run fails.
 
 ## Local security
 
