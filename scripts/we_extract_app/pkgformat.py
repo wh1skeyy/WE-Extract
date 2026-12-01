@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import mmap
 import struct
-from pathlib import Path
 from typing import List, Tuple, Union
 
 BufferLike = Union[bytes, bytearray, memoryview, mmap.mmap]

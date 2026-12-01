@@ -14,7 +14,6 @@ recording *that* canvas yields a valid, playable WebM.
 
 from __future__ import annotations
 
-import argparse
 import base64
 import json
 import os
@@ -36,26 +35,18 @@ from urllib.parse import unquote, urlparse
 
 try:
     from we_extract_app.shared import (
-        VERSION,
-        atomic_write_bytes,
         decode_range,
         is_within,
         log,
-        safe_name,
-        setup_logging,
     )
     from we_extract_app.config import detect_chrome
     from we_extract_app.capture_webm import patch_webm_duration as _patch_webm_duration_impl
 except ImportError:  # pragma: no cover - direct execution from elsewhere
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from we_extract_app.shared import (  # type: ignore
-        VERSION,
-        atomic_write_bytes,
         decode_range,
         is_within,
         log,
-        safe_name,
-        setup_logging,
     )
     from we_extract_app.config import detect_chrome  # type: ignore
     from we_extract_app.capture_webm import patch_webm_duration as _patch_webm_duration_impl  # type: ignore

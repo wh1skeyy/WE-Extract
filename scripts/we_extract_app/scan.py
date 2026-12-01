@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
-from .shared import APP_ID, AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS, is_within, log, safe_name
+from .shared import APP_ID, AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS, is_within
 
 
 def human_size(n: int) -> str:

@@ -12,16 +12,14 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.request
-import zipfile
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from . import config as cfgmod
 from . import pkgformat
 from . import scan as scanmod
 from .jobs import JobCancelled
-from .shared import BIN_DIR, log, safe_name, unique_path
+from .shared import log, safe_name, unique_path
 
 
 def sha256_bytes(data: bytes) -> str:
