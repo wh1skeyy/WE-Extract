@@ -32,11 +32,11 @@ dist/
 record-ui-final.png
 *.webm
 
-# Audit notes (never committed)
-AUDIT.md
-
 # Local scan cache is stored in the user home, not the repo; ignore a stray copy.
 .we_extract_scan_cache.json
+
+# Local code-graph output
+graphify-out/
 
 # OS/editor junk
 .DS_Store
@@ -44,8 +44,3 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
-
-# Docs site (Astro/Starlight)
-docs/node_modules/
-docs/.astro/
-docs/dist/
