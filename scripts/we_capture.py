@@ -452,7 +452,7 @@ class CDPClient:
 
             if opcode == 0x0:  # continuation
                 if frag_opcode is None:
-                    # Unexpected continuation; ignore to be robust.
+                    # Continuation frame arrived before any message was started.
                     continue
                 fragments.append(payload)
                 if fin:

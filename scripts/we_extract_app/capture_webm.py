@@ -19,14 +19,9 @@ from typing import List, Optional, Tuple
 # EBML element IDs (as integers of the raw ID bytes, marker bits included).
 ID_EBML = 0x1A45DFA3
 ID_SEGMENT = 0x18538067
-ID_SEEK_HEAD = 0x114D9B74
-ID_SEEK = 0x4DBB
-ID_SEEK_ID = 0x53AB
-ID_SEEK_POSITION = 0x53AC
 ID_INFO = 0x1549A966
 ID_TIMECODE_SCALE = 0x2AD7B1
 ID_DURATION = 0x4489
-ID_TRACKS = 0x1654AE6B
 ID_CLUSTER = 0x1F43B675
 ID_CLUSTER_TIMESTAMP = 0xE7
 ID_SIMPLE_BLOCK = 0xA3
@@ -34,7 +29,6 @@ ID_BLOCK_GROUP = 0xA0
 ID_BLOCK = 0xA1
 ID_CUES = 0x1C53BB6B
 ID_CUE_POINT = 0xBB
-ID_CUE_TIME = 0xB3
 ID_CUE_TRACK_POSITIONS = 0xB7
 ID_CUE_TRACK = 0xF7
 ID_CUE_CLUSTER_POSITION = 0xF1
@@ -147,10 +141,6 @@ def _encode_uint(value: int) -> bytes:
         return b"\x00"
     n = (value.bit_length() + 7) // 8
     return value.to_bytes(n, "big")
-
-
-def _ebml_element(eid: bytes, payload: bytes) -> bytes:
-    return eid + _encode_size(len(payload)) + payload
 
 
 def _iter_elements(data: bytes, start: int, end: int) -> List[Element]:

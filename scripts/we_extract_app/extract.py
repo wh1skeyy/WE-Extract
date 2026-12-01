@@ -119,11 +119,6 @@ def iter_videos_from_packed_file(path: Path, progress=None):
             pass
 
 
-def videos_from_packed_file(path: Path, progress=None) -> List[Tuple[str, bytes]]:
-    """Return all videos inside a packed file (kept for compatibility)."""
-    return list(iter_videos_from_packed_file(path, progress))
-
-
 def _ffmpeg_cmd(source: Path, target: Path, convert: str, ffmpeg_path: str) -> List[str]:
     cmd = [ffmpeg_path, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", str(source)]
     if convert == "remux":

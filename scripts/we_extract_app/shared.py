@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Optional, Tuple
 
 VERSION = "1.1.0"
-APP_NAME = "Wallpaper Engine Video Extractor"
 PORT = 8751
 APP_ID = "431960"
 

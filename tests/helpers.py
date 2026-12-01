@@ -9,7 +9,7 @@ from __future__ import annotations
 import struct
 import sys
 from pathlib import Path
-from typing import Dict, Iterable, Tuple
+from typing import Dict, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = REPO_ROOT / "scripts"
@@ -220,25 +220,3 @@ def cue_targets_are_clusters(data: bytes) -> bool:
         if bytes(data[abs_pos:abs_pos + 4]) != cw.CLUSTER_ID_BYTES:
             return False
     return True
-
-
-def write_wallpaper_video(root: Path, name: str, declared: Iterable[str] = ("video.mp4",),
-                          title: str = "", extra_files: Dict[str, bytes] | None = None) -> Path:
-    """Create a minimal video wallpaper project folder."""
-    import json
-
-    folder = root / name
-    folder.mkdir(parents=True, exist_ok=True)
-    payload = {}
-    if title:
-        payload["title"] = title
-    payload["type"] = "video"
-    payload["file"] = list(declared)[0]
-    payload["workshopid"] = name
-    (folder / "project.json").write_text(json.dumps(payload), encoding="utf-8")
-    (folder / "video.mp4").write_bytes(fake_mp4(b"\x11" * 64))
-    for extra_name, extra_data in (extra_files or {}).items():
-        target = folder / extra_name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(extra_data)
-    return folder

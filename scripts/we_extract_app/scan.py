@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, List, Optional
 
 from .shared import APP_ID, AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS, is_within
 
@@ -46,30 +46,6 @@ def file_size(path: Path) -> int:
         return path.stat().st_size
     except OSError:
         return 0
-
-
-def iter_files(folder: Path, max_depth: int = 4) -> Iterable[Path]:
-    """Yield files below folder without following directory symlinks/junctions."""
-    import os
-
-    def walk(d: Path, depth: int):
-        if depth > max_depth:
-            return
-        try:
-            with os.scandir(d) as it:
-                entries = sorted(list(it), key=lambda e: e.name.lower())
-        except OSError:
-            return
-        for entry in entries:
-            try:
-                if entry.is_dir(follow_symlinks=False):
-                    yield from walk(Path(entry.path), depth + 1)
-                elif entry.is_file(follow_symlinks=False):
-                    yield Path(entry.path)
-            except OSError:
-                continue
-
-    yield from walk(folder, 0)
 
 
 def iter_files_scandir(folder: Path, max_depth: int = 4) -> List[Dict[str, Any]]:
