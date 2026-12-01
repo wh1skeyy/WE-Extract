@@ -5,9 +5,9 @@ description: Install prerequisites and run WE-Extract locally.
 
 ## Prerequisites
 
-- **Python 3.9+** (the project currently runs on stdlib-only Python; README states 3.9+ conservatively).
+- **Python 3.10+** (stdlib only; no `pip install` step).
 - **Steam + Wallpaper Engine** installed locally, with wallpapers available in your Steam library.
-- **Chrome/Chromium** only if you plan to use Record mode.
+- **Chrome/Chromium/Edge/Brave** only if you plan to use Record mode.
 - **ffmpeg** only if you plan to remux or transcode.
 
 ## Download
@@ -20,6 +20,7 @@ cd WE-Extract
 ```
 
 There is no package install step. The backend and UI use Python stdlib and static files in `web/`.
+Tagged GitHub releases also ship a standalone Windows `.exe` built with PyInstaller.
 
 ## Run
 
@@ -41,7 +42,8 @@ Or run directly:
 python scripts/we_extract.py
 ```
 
-By default the server binds to `127.0.0.1` and tries ports `8751`-`8762`. Use `--no-browser` to avoid opening a browser automatically.
+By default the server binds to `127.0.0.1` and tries ports `8751` onward if the default is busy.
+Useful flags: `--no-browser`, `--scan`, `--port <n>`, `--verbose`.
 
 ## First scan
 
@@ -54,8 +56,13 @@ By default the server binds to `127.0.0.1` and tries ports `8751`-`8762`. Use `-
 
 ## Configuration
 
-WE-Extract stores local config at `~/.we_extract_config.json` in your home directory. The config includes Steam paths, output directory, ffmpeg path, and record defaults.
+WE-Extract stores local config at `~/.we_extract_config.json` in your home directory. The config includes Steam paths, output directory, ffmpeg path, and record defaults (including the opt-in offline mode).
 
 Environment variable:
 
-- `WE_CHROME_PATH` - override Chrome/Chromium path for Record mode.
+- `WE_CHROME_PATH` - override Chrome/Chromium/Edge/Brave path for Record mode (a path chosen in the UI takes priority).
+
+## Local security
+
+The server is loopback-only and protected by a per-launch token, a `Host`/`Origin` allowlist, a strict
+CSP and security headers. Keep the console-printed URL to yourself; it contains the token used by the page.

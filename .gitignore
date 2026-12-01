@@ -3,6 +3,8 @@ __pycache__/
 *.pyc
 *.pyo
 *.pyd
+.pytest_cache/
+.ruff_cache/
 
 # Local runtime artifacts
 binaries/
@@ -11,8 +13,20 @@ srv.log
 srv.err
 *.log
 
+# Partial/atomic-write temp files (extract, remux, record, config, cache)
+*.part
+*.patch.tmp
+*.ffmpeg.webm
+
+# PyInstaller / packaging output (release workflow builds in CI)
+build/
+dist/
+*.spec
+
 # Local config written by the app when run from the repo root
 .we_extract_config.json
+.we_extract_config.json.bak
+.we_extract_config.json.bad
 
 # Generated/sample media artifacts
 record-ui-final.png
@@ -20,6 +34,9 @@ record-ui-final.png
 
 # Audit notes (never committed)
 AUDIT.md
+
+# Local scan cache is stored in the user home, not the repo; ignore a stray copy.
+.we_extract_scan_cache.json
 
 # OS/editor junk
 .DS_Store
