@@ -18,7 +18,7 @@ from urllib.parse import unquote, urlparse
 from . import config as cfgmod
 from . import extract as extractmod
 from . import scan as scanmod
-from .jobs import JobCancelled
+from .jobs import JobCancelled as JobCancelled  # re-exported for callers/tests
 from .shared import PORT, VERSION, WEB_DIR, decode_range, is_within, log
 from .state import CONFIG, JOBS, STATE_LOCK, WALLPAPERS
 
@@ -590,26 +590,7 @@ class Handler(BaseHTTPRequestHandler):
     # ---- config/browse/open ----
 
     def _validate_tool_path(self, key: str, value: str) -> str:
-        p = Path(value).expanduser()
-        try:
-            rp = p.resolve()
-        except OSError:
-            raise ValueError(f"{key} path is invalid")
-        if not rp.is_file():
-            raise ValueError(f"{key} does not exist: {rp}")
-        name = rp.name.lower()
-        allowed = {
-            "ffmpegPath": {"ffmpeg", "ffmpeg.exe"},
-            "chromePath": {
-                "chrome", "chrome.exe", "chromium", "chromium.exe", "chromium-browser",
-                "msedge", "msedge.exe", "microsoft-edge", "microsoft-edge-stable",
-                "brave", "brave.exe", "brave-browser", "brave-browser.exe",
-                "google-chrome", "google-chrome-stable",
-            },
-        }
-        if key in allowed and name not in allowed[key]:
-            raise ValueError(f"{key} must point to a known executable name ({', '.join(sorted(allowed[key]))})")
-        return str(rp)
+        return cfgmod.validate_tool_path(key, value)
 
     def _post_config(self, body: Dict[str, Any]) -> None:
         with STATE_LOCK:
@@ -760,100 +741,17 @@ def _pick_folder_subprocess(initial: str) -> Optional[str]:
 def run_scan_job(progress, cancel_event, roots: List[str], include_workshop: bool = True,
                   include_local: bool = True, include_packed: bool = True):
     """Scan selected Steam roots into WALLPAPERS (shared by the API and --scan)."""
-    # D2: persistent scan cache keyed by folder path+mtime+size
-    cache_path = Path.home() / ".we_extract_scan_cache.json"
-    cache: Dict[str, Any] = {}
-    try:
-        if cache_path.is_file():
-            cache = json.loads(cache_path.read_text(encoding="utf-8"))
-            if not isinstance(cache, dict):
-                cache = {}
-    except Exception:
-        cache = {}
-
-    containers: List[Path] = []
-    for r in roots:
-        try:
-            containers.extend(scanmod.wallpaper_roots_for(str(r), include_workshop, include_local))
-        except Exception:
-            continue
-    # unique
-    uniq: List[Path] = []
-    seen_c = set()
-    for c in containers:
-        k = str(c.resolve()).lower()
-        if k in seen_c:
-            continue
-        seen_c.add(k)
-        uniq.append(c)
-    containers = uniq
-
-    grouped: List[List[Path]] = []
-    for container in containers:
-        if cancel_event.is_set():
-            raise JobCancelled("cancelled")
-        progress(0.02, f"Enumerating {container}…")
-        try:
-            children = [p for p in sorted(container.iterdir(), key=lambda x: x.name.lower()) if p.is_dir()]
-        except Exception as exc:
-            log("Could not read container %s: %s", container, exc)
-            children = []
-        grouped.append(children)
-
-    total = sum(len(g) for g in grouped)
-    done = 0
-    found: Dict[str, Dict[str, Any]] = {}
-    for ci, (container, children) in enumerate(zip(containers, grouped)):
-        for folder in children:
-            if cancel_event.is_set():
-                raise JobCancelled("cancelled")
-            done += 1
-            key = str(folder.resolve()).lower()
-            try:
-                st = folder.stat()
-                sig = f"{int(getattr(st, 'st_mtime_ns', int(st.st_mtime * 1e9)))}:{st.st_size}:{include_packed}"
-            except OSError:
-                sig = ""
-            cached = cache.get(key)
-            item = None
-            if isinstance(cached, dict) and cached.get("_sig") == sig and isinstance(cached.get("item"), dict):
-                item = cached["item"]
-            if item is None:
-                try:
-                    item = scanmod.scan_wallpaper_folder(folder, include_packed=include_packed)
-                except Exception as exc:
-                    item = {
-                        "id": scanmod.path_id(folder),
-                        "title": folder.name,
-                        "type": "unknown",
-                        "workshopId": folder.name,
-                        "path": str(folder),
-                        "sizeBytes": 0,
-                        "files": [],
-                        "fileCounts": {},
-                        "previewIndex": None,
-                        "videoIndex": None,
-                        "entryFile": "",
-                        "recordCapable": False,
-                        "status": "scan error",
-                        "notes": [str(exc)],
-                    }
-                cache[key] = {"_sig": sig, "item": item}
-            if item.get("recordCapable"):
-                item["status"] = "recordable"
-            found[item["id"]] = item
-            if done % 5 == 0 or done == total:
-                progress(0.05 + 0.9 * done / max(1, total), f"Scanning {done}/{total} folders…", f"{folder.name}: {item.get('type')}")
-        progress(0.05 + 0.9 * (ci + 1) / max(1, len(containers)), f"Scanned {container.name}")
-
+    found = scanmod.collect_wallpapers(
+        roots,
+        include_workshop=include_workshop,
+        include_local=include_local,
+        include_packed=include_packed,
+        progress=progress,
+        cancel_event=cancel_event,
+    )
     with STATE_LOCK:
         WALLPAPERS.clear()
         WALLPAPERS.update(found)
-    try:
-        from .shared import atomic_write_text
-        atomic_write_text(cache_path, json.dumps(cache))
-    except Exception as exc:
-        log("Could not write scan cache: %s", exc)
 
     counts: Dict[str, int] = {}
     for item in found.values():
@@ -862,7 +760,6 @@ def run_scan_job(progress, cancel_event, roots: List[str], include_workshop: boo
     summary = ", ".join(f"{k}: {v}" for k, v in sorted(counts.items())) or "none"
     log("Scan complete: %s wallpapers (%s)", len(found), summary)
     return {"scanned": len(found), "counts": counts, "log": [f"Scanned {len(found)} wallpapers", f"Types: {summary}"]}
-
 
 
 class Server(ThreadingHTTPServer):

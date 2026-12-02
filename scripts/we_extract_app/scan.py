@@ -5,9 +5,17 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
-from .shared import APP_ID, AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS, is_within
+from .jobs import JobCancelled
+from .shared import APP_ID, AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS, atomic_write_text, is_within, log
+
+Progress = Callable[[float, str, str], None]
+
+
+def cache_file_path() -> Path:
+    """Location of the persistent scan cache (resolved at call time)."""
+    return Path.home() / ".we_extract_scan_cache.json"
 
 
 def human_size(n: int) -> str:
@@ -261,3 +269,128 @@ def wallpaper_roots_for(path_str: str, include_workshop: bool, include_local: bo
     if root.name in ("myprojects", "defaultprojects") and include_local:
         out.append(root)
     return list(dict.fromkeys(out))
+
+
+def load_scan_cache(cache_file: Optional[Path] = None) -> Dict[str, Any]:
+    """Read the scan cache; any error yields an empty cache."""
+    path = cache_file if cache_file is not None else cache_file_path()
+    try:
+        if path.is_file():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def save_scan_cache(cache: Dict[str, Any], cache_file: Optional[Path] = None) -> None:
+    path = cache_file if cache_file is not None else cache_file_path()
+    try:
+        atomic_write_text(path, json.dumps(cache))
+    except Exception as exc:
+        log("Could not write scan cache: %s", exc)
+
+
+def collect_wallpapers(
+    roots: List[str],
+    include_workshop: bool = True,
+    include_local: bool = True,
+    include_packed: bool = True,
+    progress: Optional[Progress] = None,
+    cancel_event: Any = None,
+    cache_file: Optional[Path] = None,
+) -> Dict[str, Dict[str, Any]]:
+    """Scan Steam roots and return ``{wallpaper_id: item}``.
+
+    Plain function: no shared mutable state beyond the persistent scan cache.
+    ``progress(frac, message, line)`` and ``cancel_event`` are optional, so the
+    HTTP job system and the CLI can both drive it. Raises ``JobCancelled`` when
+    ``cancel_event`` is set.
+    """
+    def emit(frac: float, message: str, line: str = "") -> None:
+        if progress is not None:
+            progress(frac, message, line)
+
+    def check_cancel() -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise JobCancelled("cancelled")
+
+    path = cache_file if cache_file is not None else cache_file_path()
+    cache = load_scan_cache(path)
+
+    containers: List[Path] = []
+    for r in roots:
+        try:
+            containers.extend(wallpaper_roots_for(str(r), include_workshop, include_local))
+        except Exception:
+            continue
+    uniq: List[Path] = []
+    seen_c = set()
+    for c in containers:
+        k = str(c.resolve()).lower()
+        if k in seen_c:
+            continue
+        seen_c.add(k)
+        uniq.append(c)
+    containers = uniq
+
+    grouped: List[List[Path]] = []
+    for container in containers:
+        check_cancel()
+        emit(0.02, f"Enumerating {container}…")
+        try:
+            children = [p for p in sorted(container.iterdir(), key=lambda x: x.name.lower()) if p.is_dir()]
+        except Exception as exc:
+            log("Could not read container %s: %s", container, exc)
+            children = []
+        grouped.append(children)
+
+    total = sum(len(g) for g in grouped)
+    done = 0
+    found: Dict[str, Dict[str, Any]] = {}
+    for ci, (container, children) in enumerate(zip(containers, grouped)):
+        for folder in children:
+            check_cancel()
+            done += 1
+            key = str(folder.resolve()).lower()
+            try:
+                st = folder.stat()
+                sig = f"{int(getattr(st, 'st_mtime_ns', int(st.st_mtime * 1e9)))}:{st.st_size}:{include_packed}"
+            except OSError:
+                sig = ""
+            cached = cache.get(key)
+            item = None
+            if isinstance(cached, dict) and cached.get("_sig") == sig and isinstance(cached.get("item"), dict):
+                item = cached["item"]
+            if item is None:
+                try:
+                    item = scan_wallpaper_folder(folder, include_packed=include_packed)
+                except Exception as exc:
+                    item = {
+                        "id": path_id(folder),
+                        "title": folder.name,
+                        "type": "unknown",
+                        "workshopId": folder.name,
+                        "path": str(folder),
+                        "sizeBytes": 0,
+                        "files": [],
+                        "fileCounts": {},
+                        "previewIndex": None,
+                        "videoIndex": None,
+                        "entryFile": "",
+                        "recordCapable": False,
+                        "status": "scan error",
+                        "notes": [str(exc)],
+                    }
+                cache[key] = {"_sig": sig, "item": item}
+            if item.get("recordCapable"):
+                item["status"] = "recordable"
+            found[item["id"]] = item
+            if done % 5 == 0 or done == total:
+                emit(0.05 + 0.9 * done / max(1, total), f"Scanning {done}/{total} folders…",
+                     f"{folder.name}: {item.get('type')}")
+        emit(0.05 + 0.9 * (ci + 1) / max(1, len(containers)), f"Scanned {container.name}")
+
+    save_scan_cache(cache, path)
+    return found

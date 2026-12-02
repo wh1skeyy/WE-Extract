@@ -365,6 +365,34 @@ def update_ffmpeg_config(ffmpeg_path: str, version: str) -> None:
         save_config(CONFIG)
 
 
+# Executable basenames accepted for the tool-path config keys.
+TOOL_PATH_NAMES: Dict[str, set] = {
+    "ffmpegPath": {"ffmpeg", "ffmpeg.exe"},
+    "chromePath": {
+        "chrome", "chrome.exe", "chromium", "chromium.exe", "chromium-browser",
+        "msedge", "msedge.exe", "microsoft-edge", "microsoft-edge-stable",
+        "brave", "brave.exe", "brave-browser", "brave-browser.exe",
+        "google-chrome", "google-chrome-stable",
+    },
+}
+
+
+def validate_tool_path(key: str, value: str) -> str:
+    """Resolve and validate an ffmpegPath/chromePath value (shared by HTTP and CLI)."""
+    p = Path(value).expanduser()
+    try:
+        rp = p.resolve()
+    except OSError:
+        raise ValueError(f"{key} path is invalid")
+    if not rp.is_file():
+        raise ValueError(f"{key} does not exist: {rp}")
+    name = rp.name.lower()
+    allowed = TOOL_PATH_NAMES.get(key)
+    if allowed is not None and name not in allowed:
+        raise ValueError(f"{key} must point to a known executable name ({', '.join(sorted(allowed))})")
+    return str(rp)
+
+
 def _chrome_registry_paths() -> List[str]:
     if sys.platform != "win32":
         return []

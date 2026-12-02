@@ -261,7 +261,8 @@ def _atomic_copy2(src: Path, target: Path) -> None:
 
 def job_extract(progress, cancel_event, ids: List[str], output_dir: str, mode: str,
                 convert: str, overwrite: bool, rename: bool, dedupe: bool,
-                wallpapers_snapshot: Dict[str, Any]) -> Dict[str, Any]:
+                wallpapers_snapshot: Dict[str, Any],
+                ffmpeg_path: Optional[str] = None) -> Dict[str, Any]:
     """Extract/copy/convert videos. wallpapers_snapshot is a copy of WALLPAPERS values."""
     selected = [wallpapers_snapshot[i] for i in ids if i in wallpapers_snapshot]
     if not selected:
@@ -269,7 +270,8 @@ def job_extract(progress, cancel_event, ids: List[str], output_dir: str, mode: s
 
     out_root = Path(output_dir).expanduser()
     out_root.mkdir(parents=True, exist_ok=True)
-    ffmpeg_path = cfgmod.CONFIG.get("ffmpegPath") or cfgmod.CONFIG.get("ffmpeg", {}).get("path")
+    # Explicit path wins (CLI); fall back to shared config (GUI jobs).
+    ffmpeg_path = ffmpeg_path or cfgmod.CONFIG.get("ffmpegPath") or cfgmod.CONFIG.get("ffmpeg", {}).get("path")
     if mode == "convert" and not (ffmpeg_path and Path(str(ffmpeg_path)).is_file()):
         raise ValueError("ffmpeg is required for convert/remux mode but was not found.")
 
