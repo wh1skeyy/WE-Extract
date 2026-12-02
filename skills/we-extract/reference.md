@@ -169,7 +169,8 @@ same code the GUI launchers use; `serve` is the only long-running command.
 
 - 0 success, 1 failure, 2 bad usage, 3 missing dependency (ffmpeg or browser), 4 nothing
   found/partial failure.
-- stdout contains only results, so `--json` output is always a single valid JSON document.
+- stdout contains only results, so `--json` output is always a single valid JSON document; on a
+  failure stdout may be empty, so check the exit code and read stderr first.
 - stderr contains progress lines (`[ 45%] Recording ...`), warnings and errors.
 - The tool never prompts and never touches the network.
 

@@ -47,8 +47,9 @@ python scripts/we_cli.py serve --no-browser --scan     # same GUI server as run.
 | `serve [--no-browser] [--scan] [--port N]` | Start the local GUI server. |
 
 Exit codes: `0` success, `1` failure, `2` bad usage, `3` missing ffmpeg/Chrome, `4` nothing found
-or partial failure. With `--json` stdout is a single JSON document. The CLI refuses `..` in output
-paths, refuses output directories inside a wallpaper folder, and never writes into source folders.
+or partial failure. With `--json` stdout is a single JSON document on success; on failure stdout may
+be empty, so check the exit code and read stderr. The CLI refuses `..` in output paths, refuses
+output directories inside a wallpaper folder, and never writes into source folders.
 `we-extract.bat` / `we-extract.sh` are thin wrappers next to `run.bat` / `run.sh`.
 
 ## Use as an AI skill
