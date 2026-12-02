@@ -1,4 +1,4 @@
-name: CI
+﻿name: CI
 
 on:
   push:
@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest, macos-latest]
-        python: ["3.10", "3.12"]
+        python: ["3.9", "3.10", "3.12"]
     steps:
       - uses: actions/checkout@v4
 
@@ -43,3 +43,4 @@ jobs:
 
       - name: Syntax-check the frontend
         run: node --check web/app.js
+

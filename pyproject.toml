@@ -1,14 +1,15 @@
-[project]
+﻿[project]
 name = "we-extract"
 version = "1.1.0"
 description = "Local Wallpaper Engine video extractor, converter and web-wallpaper recorder"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.9"
 license = { text = "MIT" }
 authors = [{ name = "wh1skeyy" }]
 keywords = ["wallpaper-engine", "video", "extractor", "recorder", "webm"]
 classifiers = [
   "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.9",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.12",
   "License :: OSI Approved :: MIT License",
@@ -23,7 +24,7 @@ classifiers = [
 dependencies = []
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py39"
 line-length = 120
 extend-exclude = ["binaries", "dist", "build"]
 
@@ -34,3 +35,4 @@ select = ["E4", "E7", "E9", "F"]
 [tool.ruff.lint.per-file-ignores]
 # we_capture.py keeps module-level constants between imports for readability.
 "scripts/we_capture.py" = ["E402"]
+
