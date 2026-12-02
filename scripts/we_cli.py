@@ -325,7 +325,10 @@ def _cmd_extract(args: argparse.Namespace) -> int:
             ffmpeg_path=ffmpeg_path,
         )
     except ValueError as exc:
-        return _fail(EXIT_NOTHING, str(exc))
+        message = str(exc)
+        if "ffmpeg is required" in message:
+            return _fail(EXIT_MISSING_DEP, message)
+        return _fail(EXIT_NOTHING, message)
 
     files = [str(p) for p in (result.get("files") or [])]
     missing = _verify_outputs(files)
@@ -392,7 +395,12 @@ def _cmd_record(args: argparse.Namespace) -> int:
             progress, threading.Event(), ids, str(output_dir), options, snapshot, we_capture
         )
     except ValueError as exc:
-        return _fail(EXIT_NOTHING, str(exc))
+        message = str(exc)
+        # "None of the selected wallpapers can be recorded" = nothing to do (4);
+        # "Recording failed for every selected wallpaper" = real failure (1).
+        if "can be recorded" in message or "No wallpapers selected" in message:
+            return _fail(EXIT_NOTHING, message)
+        return _fail(EXIT_FAIL, message)
 
     outputs = [str(p) for p in (result.get("outputs") or [])]
     missing = _verify_outputs(outputs)

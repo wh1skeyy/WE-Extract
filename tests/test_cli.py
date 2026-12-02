@@ -237,6 +237,28 @@ class CliTests(unittest.TestCase):
             code = we_cli.main(["record", web_id, "-o", str(self.out)])
         self.assertEqual(code, 3)
 
+    # ---- record result mapping (job_record failure text distinguishes 1 from 4) ----
+
+    def _run_record_with_job_error(self, message: str) -> int:
+        data = self._scan()
+        web_id = next(item["id"] for item in data["wallpapers"] if item["type"] == "web")
+        chrome = {"available": True, "path": "chrome.exe", "error": None}
+        with mock.patch.dict(os.environ, {"HOME": str(self.home), "USERPROFILE": str(self.home)}), \
+                mock.patch.object(we_cli.cfgmod, "detect_chrome", return_value=chrome), \
+                mock.patch.object(we_cli.extractmod, "job_record", side_effect=ValueError(message)), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return we_cli.main(["record", web_id, "-o", str(self.out)])
+
+    def test_record_nothing_recordable_exits_4(self):
+        code = self._run_record_with_job_error(
+            "None of the selected wallpapers can be recorded (they need a web wallpaper with an HTML entry)."
+        )
+        self.assertEqual(code, 4)
+
+    def test_record_all_failed_exits_1(self):
+        code = self._run_record_with_job_error("Recording failed for every selected wallpaper: blank canvas")
+        self.assertEqual(code, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
