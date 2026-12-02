@@ -211,11 +211,22 @@ def _ffmpeg_run(cmd: List[str], *, cancel_event: Optional[threading.Event] = Non
     return int(proc.returncode or 0), err
 
 
+def _part_path(target: Path) -> Path:
+    """Sibling temp path for ffmpeg that keeps the container extension.
+
+    ffmpeg infers the output muxer from the file name, so ``Clip.mp4.part`` is
+    rejected with "Unable to choose an output format"; ``Clip.part.mp4`` works.
+    """
+    if target.suffix:
+        return target.with_name(target.stem + ".part" + target.suffix)
+    return target.with_name(target.name + ".part")
+
+
 def ffmpeg_convert(source: Path, target: Path, convert: str, ffmpeg_path: str,
                    *, cancel_event: Optional[threading.Event] = None, progress=None,
                    base: float = 0.0, span: float = 0.0, label: str = "") -> None:
     """Run ffmpeg into a sibling ``.part`` file and replace the target atomically (A4)."""
-    part = target.with_name(target.name + ".part")
+    part = _part_path(target)
     try:
         part.unlink(missing_ok=True)
     except OSError:
