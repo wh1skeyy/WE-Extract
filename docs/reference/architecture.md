@@ -10,7 +10,8 @@ order: 4
 .
 |-- docs/                 # this documentation (plain markdown) + images/
 |-- scripts/
-|   |-- we_extract.py     # thin CLI entrypoint
+|   |-- we_extract.py     # GUI entrypoint (run.bat / run.sh)
+|   |-- we_cli.py         # scriptable command line interface
 |   |-- we_capture.py     # Chrome CDP record/capture implementation
 |   `-- we_extract_app/   # server, API, scan, extract, jobs, config, packing
 |-- web/                  # static frontend served by the Python backend
@@ -43,6 +44,9 @@ order: 4
 - `capture_webm.py` - WebM EBML reading and duration/cues patching.
 
 `scripts/we_capture.py` drives Chrome over CDP to record a wallpaper page into video-only WebM.
+`scripts/we_cli.py` drives the same modules without the server: `scan`, `list`, `extract`,
+`record`, `config`, `doctor` and `serve` are thin argparse wrappers over `scan.collect_wallpapers`
+and the `extract.job_*` functions.
 
 ## Request flow
 

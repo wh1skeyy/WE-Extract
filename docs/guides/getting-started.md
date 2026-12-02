@@ -6,7 +6,7 @@ order: 1
 
 ## Prerequisites
 
-- **Python 3.10+** (stdlib only; no `pip install` step).
+- **Python 3.9+** (stdlib only; no `pip install` step).
 - **Steam + Wallpaper Engine** installed locally, with wallpapers available in your Steam library.
 - **Chrome/Chromium/Edge/Brave** only if you plan to use Record mode.
 - **ffmpeg** only if you plan to remux or transcode.
@@ -45,6 +45,10 @@ python scripts/we_extract.py
 
 By default the server binds to `127.0.0.1` and tries ports `8751` onward if the default is busy.
 Useful flags: `--no-browser`, `--scan`, `--port <n>`, `--verbose`.
+
+The same actions are available headless through `python scripts/we_cli.py` (or `we-extract` /
+`we-extract.bat`): `doctor`, `scan`, `list`, `extract`, `record`, `config` and `serve`. See the
+README's command line section for the full list.
 
 ## First scan
 
