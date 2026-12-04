@@ -40,6 +40,34 @@ EXIT_USAGE = 2
 EXIT_MISSING_DEP = 3
 EXIT_NOTHING = 4
 
+# Printed for `--help` and for a bare invocation; never for machine output.
+ASCII_BANNER = r"""
+          _     _     _
+__      _| |__ / |___| | _____ _   _ _   _
+\ \ /\ / / '_ \| / __| |/ / _ \ | | | | | |
+ \ V  V /| | | | \__ \   <  __/ |_| | |_| |
+  \_/\_/ |_| |_|_|___/_|\_\___|\__, |\__, |
+                               |___/ |___/
+
+__      __    _ _                            ___           _            ___     _               _
+\ \    / /_ _| | |_ __  __ _ _ __  ___ _ _  | __|_ _  __ _(_)_ _  ___  | __|_ _| |_ _ _ __ _ __| |_
+ \ \/\/ / _` | | | '_ \/ _` | '_ \/ -_) '_| | _|| ' \/ _` | | ' \/ -_) | _|\ \ /  _| '_/ _` / _|  _|
+  \_/\_/\__,_|_|_| .__/\__,_| .__/\___|_|   |___|_||_\__, |_|_||_\___| |___/_\_\\__|_| \__,_\__|\__|
+                 |_|        |_|                      |___/
+
+wh1skeyy.github.io
+"""
+
+
+def _print_banner(stream=None) -> None:
+    """ASCII intro for humans; keep it away from stdout when the caller wants data."""
+    out = stream if stream is not None else sys.stdout
+    for line in ASCII_BANNER.strip("\n").splitlines():
+        out.write(line.rstrip() + "\n")
+    out.write("\n")
+    out.flush()
+
+
 # CLI --mode -> (job mode, convert mode)
 EXTRACT_MODES = {
     "copy": ("copy", "none"),
@@ -688,11 +716,16 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[List[str]] = None) -> int:
     _configure_stdio()
+    if argv is None:
+        argv = sys.argv[1:]
+    if any(arg in ("-h", "--help") for arg in argv):
+        _print_banner(sys.stdout)
     parser = build_parser()
     args = parser.parse_args(argv)
     setup_logging(verbose=bool(getattr(args, "verbose", False) or getattr(args, "debug", False)))
     func = getattr(args, "func", None)
     if func is None:
+        _print_banner(sys.stderr)
         parser.print_help(sys.stderr)
         return EXIT_USAGE
     try:

@@ -85,7 +85,21 @@ class CliTests(unittest.TestCase):
     def test_help_exits_zero(self):
         result = _run(["--help"], self.home)
         self.assertEqual(result.returncode, 0)
+        self.assertIn("wh1skeyy.github.io", result.stdout)
         self.assertIn("usage:", result.stdout)
+
+    def test_bare_invocation_shows_banner_and_exits_two(self):
+        result = _run([], self.home)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout.strip(), "")
+        self.assertIn("wh1skeyy.github.io", result.stderr)
+        self.assertIn("usage:", result.stderr)
+
+    def test_banner_stays_out_of_json_output(self):
+        result = _run(["doctor", "--json"], self.home)
+        self.assertEqual(result.returncode, 0)
+        json.loads(result.stdout)
+        self.assertNotIn("wh1skeyy.github.io", result.stdout)
 
     def test_bad_usage_exits_two(self):
         result = _run(["extract", "--mode", "copy"], self.home)
