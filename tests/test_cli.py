@@ -24,7 +24,7 @@ VIDEO_ID_DIR = "90000000000001"
 WEB_ID_DIR = "90000000000002"
 
 
-def _run(args, home, timeout=180):
+def _run(args, home, timeout=180, input_text=None):
     """Run the CLI as a subprocess with an isolated HOME so config/cache stay local."""
     env = dict(os.environ)
     env["HOME"] = str(home)
@@ -39,6 +39,7 @@ def _run(args, home, timeout=180):
         encoding="utf-8",
         errors="replace",
         timeout=timeout,
+        input=input_text,
     )
 
 
@@ -273,6 +274,48 @@ class CliTests(unittest.TestCase):
     def test_record_all_failed_exits_1(self):
         code = self._run_record_with_job_error("Recording failed for every selected wallpaper: blank canvas")
         self.assertEqual(code, 1)
+
+    # ---- interactive prompt (humans) ----
+
+    def test_interactive_help_and_quit(self):
+        result = _run(["interactive"], self.home, input_text="help\nquit\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("interactive mode", result.stdout)
+        self.assertIn("\u28ff", result.stdout)  # banner is part of the session
+        self.assertIn("we-extract> help", result.stdout)  # piped input is echoed
+        self.assertIn("extract [numbers...]", result.stdout)
+        self.assertIn("Goodbye.", result.stdout)
+
+    def test_interactive_alias_runs(self):
+        result = _run(["repl"], self.home, input_text="quit\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("interactive mode", result.stdout)
+
+    def test_interactive_list_and_extract_by_number(self):
+        self._scan()
+        script = "list video\nextract 1 --mode copy -o {}\nquit\n".format(self.out)
+        result = _run(["interactive"], self.home, input_text=script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Fake Clip", result.stdout)
+        self.assertIn("Extracting 1 wallpaper(s)", result.stdout)
+        self.assertIn("Done.", result.stdout)
+        files = [path for path in self.out.rglob("*") if path.is_file()]
+        self.assertEqual(len(files), 1, result.stdout)
+        self.assertGreater(files[0].stat().st_size, 0)
+
+    def test_interactive_reports_bad_selection(self):
+        self._scan()
+        script = "extract 99 --mode copy -o {}\nquit\n".format(self.out)
+        result = _run(["interactive"], self.home, input_text=script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("out of range", result.stdout)
+        self.assertIn("Goodbye.", result.stdout)
+
+    def test_interactive_unknown_command_and_empty_cache(self):
+        result = _run(["interactive"], self.home, input_text="list\nnope\nextract\nquit\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("No scan cache yet", result.stdout)
+        self.assertIn("Unknown command", result.stdout)
 
 
 if __name__ == "__main__":

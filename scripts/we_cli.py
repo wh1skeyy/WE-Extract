@@ -658,6 +658,20 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_interactive(args: argparse.Namespace) -> int:
+    """Human-facing prompt; kept apart from the scriptable subcommands (and --json)."""
+    from we_cli_interactive import run_interactive
+
+    return run_interactive()
+
+
+def _can_run_interactive() -> bool:
+    try:
+        return bool(sys.stdin is not None and sys.stdin.isatty() and sys.stdout.isatty())
+    except Exception:
+        return False
+
+
 # ---------------------------------------------------------------------------
 # Argument parsing
 # ---------------------------------------------------------------------------
@@ -740,6 +754,13 @@ def build_parser() -> argparse.ArgumentParser:
     serve_parser.add_argument("--debug", action="store_true", help="alias for --verbose")
     serve_parser.set_defaults(func=_cmd_serve)
 
+    interactive_parser = sub.add_parser(
+        "interactive",
+        aliases=["repl", "menu"],
+        help="interactive prompt for humans (numbers instead of ids, nothing to memorize)",
+    )
+    interactive_parser.set_defaults(func=_cmd_interactive)
+
     return parser
 
 
@@ -754,6 +775,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     setup_logging(verbose=bool(getattr(args, "verbose", False) or getattr(args, "debug", False)))
     func = getattr(args, "func", None)
     if func is None:
+        if _can_run_interactive():
+            return _cmd_interactive(argparse.Namespace())
         _print_banner(sys.stderr)
         parser.print_help(sys.stderr)
         return EXIT_USAGE
