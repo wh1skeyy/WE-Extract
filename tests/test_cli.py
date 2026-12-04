@@ -86,6 +86,7 @@ class CliTests(unittest.TestCase):
         result = _run(["--help"], self.home)
         self.assertEqual(result.returncode, 0)
         self.assertIn("wh1skeyy.github.io", result.stdout)
+        self.assertIn("\u28ff", result.stdout)  # Braille logo row
         self.assertIn("usage:", result.stdout)
 
     def test_bare_invocation_shows_banner_and_exits_two(self):

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import platform
 import re
 import sys
@@ -41,6 +42,28 @@ EXIT_MISSING_DEP = 3
 EXIT_NOTHING = 4
 
 # Printed for `--help` and for a bare invocation; never for machine output.
+# The full banner comes from the project intro generator: Braille logo, name art,
+# project art and url. It needs UTF-8 output, so a plain ASCII variant is used when
+# the stream cannot carry it (for example a legacy console or a dumb terminal).
+BRAILLE_BANNER = r"""
+⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀                _     _     _
+⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿      __      _| |__ / |___| | _____ _   _ _   _
+⢿⣿⣿⣿⣿⣿⣿⣿⣿⠋⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿      \ \ /\ / / '_ \| / __| |/ / _ \ | | | | | |
+⢸⣿⣿⣿⣿⣿⣿⣿⠃ ⠹⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡇       \ V  V /| | | | \__ \   <  __/ |_| | |_| |
+⢸⣿⣿⣿⣿⣿⣿⣿⡀   ⠙⢿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡇        \_/\_/ |_| |_|_|___/_|\_\___|\__, |\__, |
+⠈⣿⣿⣿⣿⣿⣿⣿⣧    ⠈⡿⠛⠛⠛⠛⠛⠛⠛⢹⣿⣿⣿⣿⠁                                     |___/ |___/
+ ⣿⣿⣿⣿⣿⣿⣿⣿⣷⡄          ⣠⣾⣿⣿⣿⣿
+ ⢻⣿⣿⣿⣿⣿⣿⣿⣿⣿⡄   ⢀⣀⣤⣤⣶⣾⣿⣿⣿⣿⣿⡟       __      __    _ _                            ___           _            ___     _               _
+ ⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⡇  ⣼⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡇       \ \    / /_ _| | |_ __  __ _ _ __  ___ _ _  | __|_ _  __ _(_)_ _  ___  | __|_ _| |_ _ _ __ _ __| |_
+ ⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⠇ ⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡇        \ \/\/ / _` | | | '_ \/ _` | '_ \/ -_) '_| | _|| ' \/ _` | | ' \/ -_) | _|\ \ /  _| '_/ _` / _|  _|
+  ⣿⡏⠉⠉⠉⠉⠉⠉⠉   ⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⢹⣿⠁         \_/\_/\__,_|_|_| .__/\__,_| .__/\___|_|   |___|_||_\__, |_|_||_\___| |___/_\_\\__|_| \__,_\__|\__|
+  ⣿⣧                    ⣼⣿                         |_|        |_|                      |___/
+  ⢹⣿⡀                  ⢀⣿⡏
+  ⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡇
+  ⠸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠇        wh1skeyy.github.io
+   ⠈⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠁
+"""
+
 ASCII_BANNER = r"""
           _     _     _
 __      _| |__ / |___| | _____ _   _ _   _
@@ -59,10 +82,16 @@ wh1skeyy.github.io
 """
 
 
+def _braille_banner_ok(stream) -> bool:
+    encoding = (getattr(stream, "encoding", "") or "").lower().replace("-", "")
+    return encoding == "utf8" and os.environ.get("TERM", "") not in ("linux", "dumb")
+
+
 def _print_banner(stream=None) -> None:
     """ASCII intro for humans; keep it away from stdout when the caller wants data."""
     out = stream if stream is not None else sys.stdout
-    for line in ASCII_BANNER.strip("\n").splitlines():
+    banner = BRAILLE_BANNER if _braille_banner_ok(out) else ASCII_BANNER
+    for line in banner.strip("\n").splitlines():
         out.write(line.rstrip() + "\n")
     out.write("\n")
     out.flush()
