@@ -165,6 +165,17 @@ Starts the unchanged local web GUI (`127.0.0.1`, tries the next ports if busy, p
 token). Flags mirror the old entrypoint: `--port`, `--no-browser`, `--scan`, `--debug`. This is the
 same code the GUI launchers use; `serve` is the only long-running command.
 
+## interactive (humans only)
+
+```bash
+python scripts/we_cli.py interactive     # aliases: repl, menu
+```
+
+A prompt for a person at a keyboard: `list` numbers replace ids and missing values are asked.
+Commands: `doctor`, `scan`, `list`, `extract`, `record`, `config`, `serve`, `help`, `quit`. Running
+the wrapper with no arguments opens it only when stdin/stdout are a terminal; piped runs still print
+help and exit `2`. It never prints `--json`, so agents should keep using the subcommands above.
+
 ## Exit codes and stderr
 
 - 0 success, 1 failure, 2 bad usage, 3 missing dependency (ffmpeg or browser), 4 nothing

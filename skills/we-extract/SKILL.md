@@ -23,6 +23,9 @@ to redistribute content the user has no rights to.
 - `doctor` first: confirm Steam libraries were detected and that ffmpeg (remux/transcode) and a
   Chromium-family browser (record) are available.
 - Never prompt the user from inside the tool: pass every value as a flag.
+- Do not start `interactive` (alias `repl` / `menu`): it is a human prompt that blocks on stdin.
+  Use the subcommands below, which are the machine interface (stdout results, `--json` for parsing,
+  exit codes for status).
 
 ## Workflow
 

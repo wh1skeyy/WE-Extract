@@ -50,6 +50,10 @@ The same actions are available headless through `python scripts/we_cli.py` (or `
 `we-extract.bat`): `doctor`, `scan`, `list`, `extract`, `record`, `config` and `serve`. See the
 README's command line section for the full list.
 
+For typing commands in a terminal, run `we-extract` with no arguments (or
+`python scripts/we_cli.py interactive`). The prompt shows a numbered `list`, so `extract 1 3` works
+without ids, and it asks for the mode and output folder with the shared config as the default.
+
 ## First scan
 
 1. Open the local GUI.

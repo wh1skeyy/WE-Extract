@@ -46,7 +46,8 @@ order: 4
 `scripts/we_capture.py` drives Chrome over CDP to record a wallpaper page into video-only WebM.
 `scripts/we_cli.py` drives the same modules without the server: `scan`, `list`, `extract`,
 `record`, `config`, `doctor` and `serve` are thin argparse wrappers over `scan.collect_wallpapers`
-and the `extract.job_*` functions.
+and the `extract.job_*` functions. `scripts/we_cli_interactive.py` adds the human-facing prompt
+(`interactive`, aliases `repl` / `menu`) which calls those same command functions.
 
 ## Request flow
 

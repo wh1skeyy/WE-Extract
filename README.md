@@ -52,6 +52,28 @@ be empty, so check the exit code and read stderr. The CLI refuses `..` in output
 output directories inside a wallpaper folder, and never writes into source folders.
 `we-extract.bat` / `we-extract.sh` are thin wrappers next to `run.bat` / `run.sh`.
 
+## Interactive mode
+
+For a human at a keyboard there is a prompt that uses the same commands, so nothing above has to
+be memorized. Run `we-extract` (or `python scripts/we_cli.py interactive`, alias `repl` / `menu`):
+
+```text
+we-extract> list video
+   #  id             type         title
+   1  6095583e952f38 video        Fake Clip
+we-extract> extract 1 --mode copy -o "D:\Wallpapers\out"
+```
+
+`list` numbers replace ids, and missing values (mode, output folder, duration) are asked with the
+shared config as the default. Available commands: `doctor`, `scan`, `list`, `extract`, `record`,
+`config`, `serve`, `help`, `quit`. Running the wrapper with no arguments starts the prompt only when
+stdin and stdout are a terminal; piped runs still print help and exit `2`, so scripts are unaffected.
+Ctrl+C interrupts a prompt without leaving, Ctrl+D (Ctrl+Z on Windows) exits.
+
+The non-interactive subcommands above stay the stable interface for tools: they never prompt, keep
+stdout parseable (`--json`) and report through exit codes. Agents and scripts should call those, not
+the interactive prompt.
+
 ## Use as an AI skill
 
 `skills/we-extract/` contains a ready-to-use agent skill: `SKILL.md` (frontmatter plus workflow,
