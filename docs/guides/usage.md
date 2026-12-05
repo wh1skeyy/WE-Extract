@@ -6,6 +6,9 @@ order: 2
 
 ## Scan and classification
 
+The modes below apply to the GUI and the CLI alike. For subcommands, flags, the `--json` contract,
+exit codes and the interactive prompt, see [Command line](cli.md).
+
 Scanning looks for Wallpaper Engine `project.json` files in configured source folders. Each detected wallpaper gets an internal hashed id (from its path) and is classified by available files/type.
 
 Common types in the UI/API include:
