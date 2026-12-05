@@ -1,0 +1,9 @@
+# One line-ending policy for Windows, macOS and Linux checkouts.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.sh text eol=lf
+
+# Binary assets: no diffing, no conversion.
+*.png binary
+*.woff binary
+*.woff2 binary
