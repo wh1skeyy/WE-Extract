@@ -20,6 +20,8 @@ python scripts/we_cli.py serve --no-browser --scan     # same GUI server as run.
 
 `python scripts/we_cli.py --help` lists the subcommands and the intro banner.
 
+![CLI help with the intro banner](../images/cli-intro.png)
+
 ## Subcommands
 
 | Command | Flags | Purpose |
