@@ -667,8 +667,8 @@ def _cmd_interactive(args: argparse.Namespace) -> int:
 
 def _can_run_interactive() -> bool:
     try:
-        return bool(sys.stdin is not None and sys.stdin.isatty() and sys.stdout.isatty())
-    except Exception:
+        return sys.stdin is not None and sys.stdin.isatty() and sys.stdout.isatty()
+    except (AttributeError, OSError, ValueError):
         return False
 
 
