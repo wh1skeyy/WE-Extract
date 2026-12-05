@@ -4,6 +4,28 @@ All notable changes to WE-Extract are documented here. The format is loosely bas
 [Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `scripts/we_cli.py`: scriptable CLI with `scan`, `list`, `extract`, `record`, `config`, `doctor`
+  and `serve`; results on stdout, progress on stderr, `--json` output and exit codes 0-4.
+- `we-extract.bat` / `we-extract.sh` wrappers next to the GUI launchers.
+- Interactive prompt (`interactive`, aliases `repl` / `menu`): numbered `list`, selection by
+  number/range/id/`all`, and prompts for mode, output folder, recording length and overwrite that
+  default to the shared config. The wrapper with no arguments opens it on a terminal and keeps the
+  help-and-exit-2 behaviour when piped.
+- Intro banner in the CLI: Braille logo plus the project wordmark, printed for `--help` and the
+  interactive prompt, never with `--json`.
+- `skills/we-extract/` agent skill (`SKILL.md` plus `reference.md`) for tool and agent use.
+- CLI, extract temp-file and record-mapping tests; the suite is now 95 tests.
+
+### Changed
+
+- Python floor lowered to 3.9; CI runs 3.9, 3.10 and 3.12 on Windows, Ubuntu and macOS, and the
+  push trigger covers every branch.
+- Scan and tool-path helpers exposed for reuse by the CLI instead of only the server.
+
 ## [1.1.0] - 2026-12-01
 
 This release is a full optimization/hardening pass over the 1.0 codebase. It keeps the same
