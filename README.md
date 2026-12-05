@@ -27,6 +27,8 @@ Then open the GUI, confirm the detected Steam library, click **Scan**, select wa
 The same backend has a scriptable CLI for scripts and agent pipelines: results go to stdout,
 progress to stderr, and `--json` keeps the output parseable.
 
+![WE-Extract command line help with the intro banner](docs/images/cli-intro.png)
+
 ```bash
 python scripts/we_cli.py doctor                        # Python, ffmpeg, browser, Steam libraries
 python scripts/we_cli.py scan --json                   # refresh the scan cache
