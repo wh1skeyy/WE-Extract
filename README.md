@@ -121,4 +121,4 @@ CI runs these on Windows/Ubuntu/macOS with Python 3.9, 3.10 and 3.12; a `v*` tag
 
 WE-Extract is an interoperability tool for media you are allowed to access on your own machine. Wallpaper Engine and Workshop content remain subject to their own licenses and the Steam Subscriber Agreement; do not redistribute extracted or recorded content you do not have rights to. Extracted and recorded files are for personal use unless the wallpaper's own license says otherwise, and wallpapers remain the property of their creators. The project is not affiliated with or endorsed by Wallpaper Engine, Steam, Google, or Microsoft.
 
-Remaining planned work and known gaps live in [ROADMAP.md](ROADMAP.md). [MIT](LICENSE) © 2026 wh1skeyy.
+Known gaps and limits are documented in [Troubleshooting](docs/reference/troubleshooting.md). [MIT](LICENSE) © 2026 wh1skeyy.

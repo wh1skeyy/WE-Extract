@@ -28,7 +28,7 @@ and UX issues. The backend remains Python-stdlib only and the frontend still has
   matrix (Windows/Ubuntu/macOS, Python 3.10/3.12) and a tagged release workflow that builds a
   PyInstaller Windows executable.
 - `--port` and `--verbose` CLI flags; `--scan` retained for backward compatibility.
-- `ROADMAP.md`, `CHANGELOG.md`, a legal/acceptable-use note, and screenshots under
+- `CHANGELOG.md`, a legal/acceptable-use note, and screenshots under
   `docs/images/`.
 
 ### Changed
