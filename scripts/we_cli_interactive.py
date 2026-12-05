@@ -1,7 +1,7 @@
-"""Interactive prompt for humans; the subcommands stay the scriptable interface.
+"""Interactive prompt for humans. The subcommands stay the scriptable interface.
 
-The prompt is a thin shell around the same command functions we_cli uses, so the
-JSON/exit-code contract is untouched: nothing here is ever called with --json.
+Every command calls the same we_cli helpers the flags do, so the prompt cannot drift
+from the CLI, and --json stays untouched.
 """
 
 from __future__ import annotations
@@ -18,24 +18,24 @@ import we_cli
 def _split(text: str) -> List[str]:
     """Split a command line into words, keeping Windows backslashes literal."""
     tokens: List[str] = []
-    buffer: List[str] = []
+    word: List[str] = []
     quote: Optional[str] = None
     for char in text:
         if quote:
             if char == quote:
                 quote = None
             else:
-                buffer.append(char)
+                word.append(char)
         elif char in ("'", '"'):
             quote = char
         elif char.isspace():
-            if buffer:
-                tokens.append("".join(buffer))
-                buffer = []
+            if word:
+                tokens.append("".join(word))
+                word = []
         else:
-            buffer.append(char)
-    if buffer:
-        tokens.append("".join(buffer))
+            word.append(char)
+    if word:
+        tokens.append("".join(word))
     return tokens
 
 MODE_MENU = ("copy", "remux", "transcode", "packed")
@@ -49,7 +49,7 @@ MODE_HINTS = (
 HELP_LINES = (
     "  doctor                              check Python, ffmpeg, browser and Steam status",
     "  scan                                scan the configured Steam libraries (refresh cache)",
-    "  list [--type T] [search]          list wallpapers; the numbers feed extract/record",
+    "  list [--type T] [search]            list wallpapers; the numbers feed extract/record",
     "  extract [numbers...] [options]      copy/remux/transcode/pack selected videos",
     "      --mode copy|remux|transcode|packed  -o DIR  --overwrite  --rename  --dedupe",
     "  record [numbers...] [options]       record web wallpapers to WebM",
@@ -85,7 +85,7 @@ def _echo_enabled() -> bool:
     """Echo typed commands when stdin is a pipe, so transcripts read like a session."""
     try:
         return not sys.stdin.isatty()
-    except Exception:
+    except (AttributeError, OSError, ValueError):
         return False
 
 
@@ -100,16 +100,12 @@ def _show_table(items: List[Dict[str, Any]]) -> None:
     print("")
 
 
-def _sorted_items(items: Dict[str, Dict[str, Any]]) -> List[Dict[str, Any]]:
-    return sorted(items.values(), key=lambda item: (str(item.get("title", "")).lower(), str(item.get("id", ""))))
-
-
 class Session:
     """One interactive session; commands borrow we_cli's validated implementations."""
 
     def __init__(self) -> None:
         self.shown: List[Dict[str, Any]] = []
-        self.handlers = {
+        self.commands = {
             "help": self.cmd_help,
             "?": self.cmd_help,
             "doctor": self.cmd_doctor,
@@ -121,20 +117,17 @@ class Session:
             "serve": self.cmd_serve,
         }
 
-    # ---- shared helpers ---------------------------------------------------
-
     def default_output_dir(self) -> str:
         cfg = we_cli._load_config()
         value = str(cfg.get("outputDir") or "").strip()
         return value or str(Path.cwd() / DEFAULT_OUTPUT_DIRNAME)
 
-    def record_settings(self) -> Dict[str, Any]:
-        cfg = we_cli._load_config()
-        return dict(cfg.get("record") or {})
-
     def select(self, tokens: List[str]) -> List[Dict[str, Any]]:
         if not self.shown:
-            self.shown = _sorted_items(we_cli._cached_items())
+            self.shown = sorted(
+                we_cli._cached_items().values(),
+                key=lambda item: (str(item.get("title", "")).lower(), str(item.get("id", ""))),
+            )
         if not self.shown:
             print("No scan cache yet - run 'scan' first.")
             return []
@@ -161,15 +154,15 @@ class Session:
             raise we_cli.UsageError(
                 "unknown selection {!r} - use numbers from 'list', ranges like 2-5, ids, or 'all'".format(token)
             )
-        result: List[Dict[str, Any]] = []
+        picked: List[Dict[str, Any]] = []
         seen = set()
         for item in chosen:
             wid = str(item.get("id"))
             if wid in seen:
                 continue
             seen.add(wid)
-            result.append(item)
-        return result
+            picked.append(item)
+        return picked
 
     def _pick(self, number: int) -> Dict[str, Any]:
         if not 1 <= number <= len(self.shown):
@@ -193,8 +186,6 @@ class Session:
             print("Done.")
         else:
             print("{} finished with exit code {}.".format(what.capitalize(), code))
-
-    # ---- commands ---------------------------------------------------------
 
     def cmd_help(self, rest: str) -> None:
         print("")
@@ -384,7 +375,7 @@ class Session:
         if len(recordable) != len(selected):
             print("Note: {} wallpaper(s) are not recordable and will be skipped.".format(len(selected) - len(recordable)))
 
-        settings = self.record_settings()
+        settings = dict(we_cli._load_config().get("record") or {})
         duration = flags.get("duration") or _ask(
             "Recording length in seconds", str(settings.get("durationSec") or "15")
         )
@@ -485,16 +476,16 @@ def run_interactive() -> int:
         if command in ("quit", "exit", "q"):
             print("Goodbye.")
             return we_cli.EXIT_OK
-        handler = session.handlers.get(command)
-        if handler is None:
+        run_command = session.commands.get(command)
+        if run_command is None:
             print("Unknown command {!r} - type 'help' for the list.".format(head))
             continue
         try:
-            handler(rest)
+            run_command(rest)
         except we_cli.UsageError as exc:
             print("error: {}".format(exc))
         except KeyboardInterrupt:
             print("")
             print("Interrupted.")
-        except Exception as exc:  # keep the prompt alive on unexpected failures
+        except Exception as exc:  # a broken command must not take the prompt down
             print("error: {}".format(exc))
