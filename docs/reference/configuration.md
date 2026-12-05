@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Config file, keys, scan cache, and generated paths.
-order: 3
+order: 5
 ---
 
 ## Runtime config

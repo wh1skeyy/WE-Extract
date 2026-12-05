@@ -1,7 +1,7 @@
 ---
 title: Troubleshooting
 description: Known limits and common failure modes.
-order: 6
+order: 8
 ---
 
 These are limits and failure modes that are visible in the code and the README; they are not guesses.

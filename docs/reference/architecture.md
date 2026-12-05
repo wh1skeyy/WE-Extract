@@ -1,7 +1,7 @@
 ---
 title: Architecture
 description: Folder layout, main modules, and request flow.
-order: 4
+order: 6
 ---
 
 ## Repository layout
@@ -12,20 +12,25 @@ order: 4
 |-- scripts/
 |   |-- we_extract.py     # GUI entrypoint (run.bat / run.sh)
 |   |-- we_cli.py         # scriptable command line interface
+|   |-- we_cli_interactive.py  # prompt for humans
 |   |-- we_capture.py     # Chrome CDP record/capture implementation
 |   `-- we_extract_app/   # server, API, scan, extract, jobs, config, packing
 |-- web/                  # static frontend served by the Python backend
 |   |-- app.js
 |   |-- index.html
 |   |-- styles.css
-|   `-- assets/fonts/
+|   `-- assets/fonts/     # self-hosted JetBrains Mono + OFL license
 |-- tests/                # stdlib unittest suite
+|-- skills/we-extract/    # AI skill (SKILL.md + reference.md)
 |-- .github/workflows/    # CI matrix + tagged release build
+|-- pyproject.toml        # metadata, version, ruff config
 |-- README.md
 |-- CHANGELOG.md
 |-- LICENSE
-|-- run.bat
-`-- run.sh
+|-- run.bat               # GUI launchers
+|-- run.sh
+|-- we-extract.bat        # CLI wrappers
+`-- we-extract.sh
 ```
 
 ## Backend modules

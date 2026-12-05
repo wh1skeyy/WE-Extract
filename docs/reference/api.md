@@ -1,7 +1,7 @@
 ---
 title: API
 description: Local HTTP endpoints exposed by the Python server.
-order: 5
+order: 7
 ---
 
 The backend serves the UI and API from the same local origin (`127.0.0.1`, default port `8751`, retries forward if occupied).
