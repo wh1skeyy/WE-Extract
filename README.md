@@ -24,8 +24,8 @@ Then open the GUI, confirm the detected Steam library, click **Scan**, select wa
 
 ## Command line
 
-The same backend has a scriptable CLI. It is non-interactive, results go to stdout and progress to
-stderr, so it works in scripts and agent pipelines.
+The same backend has a scriptable CLI for scripts and agent pipelines: results go to stdout,
+progress to stderr, and `--json` keeps the output parseable.
 
 ```bash
 python scripts/we_cli.py doctor                        # Python, ffmpeg, browser, Steam libraries
@@ -33,46 +33,15 @@ python scripts/we_cli.py scan --json                   # refresh the scan cache
 python scripts/we_cli.py list --type video --json      # pick wallpaper ids
 python scripts/we_cli.py extract <id> --mode copy -o "D:\Out"
 python scripts/we_cli.py record <id> -o "D:\Out" --duration 20
-python scripts/we_cli.py serve --no-browser --scan     # same GUI server as run.bat / run.sh
 ```
 
-| Command | Purpose |
-| --- | --- |
-| `scan [--steam-path PATH ...] [--json]` | Scan Steam libraries into the local cache. |
-| `list [--type video\|scene\|web\|app\|unknown] [--search TEXT] [--json]` | List scanned wallpapers. |
-| `extract <id ...> \| --all --mode copy\|remux\|transcode\|packed -o OUTDIR [--overwrite\|--dedupe\|--rename]` | Extract videos. |
-| `record <id ...> -o OUTDIR [--duration S] [--fps N] [--bitrate B] [--start-delay S] [--chrome-path PATH]` | Record web wallpapers to WebM. |
-| `config get [key]` / `config set <key> <value>` | Read or change `~/.we_extract_config.json`. |
-| `doctor [--json]` | Report environment and tool status. |
-| `serve [--no-browser] [--scan] [--port N]` | Start the local GUI server. |
+`we-extract.bat` / `we-extract.sh` wrap it next to the GUI launchers. Exit codes are `0` success,
+`1` failure, `2` bad usage, `3` missing ffmpeg/Chrome, `4` nothing found or partial.
 
-Exit codes: `0` success, `1` failure, `2` bad usage, `3` missing ffmpeg/Chrome, `4` nothing found
-or partial failure. With `--json` stdout is a single JSON document on success; on failure stdout may
-be empty, so check the exit code and read stderr. The CLI refuses `..` in output paths, refuses
-output directories inside a wallpaper folder, and never writes into source folders.
-`we-extract.bat` / `we-extract.sh` are thin wrappers next to `run.bat` / `run.sh`.
-
-## Interactive mode
-
-For a human at a keyboard there is a prompt that uses the same commands, so nothing above has to
-be memorized. Run `we-extract` (or `python scripts/we_cli.py interactive`, alias `repl` / `menu`):
-
-```text
-we-extract> list video
-   #  id             type         title
-   1  6095583e952f38 video        Fake Clip
-we-extract> extract 1 --mode copy -o "D:\Wallpapers\out"
-```
-
-`list` numbers replace ids, and missing values (mode, output folder, duration) are asked with the
-shared config as the default. Available commands: `doctor`, `scan`, `list`, `extract`, `record`,
-`config`, `serve`, `help`, `quit`. Running the wrapper with no arguments starts the prompt only when
-stdin and stdout are a terminal; piped runs still print help and exit `2`, so scripts are unaffected.
-Ctrl+C interrupts a prompt without leaving, Ctrl+D (Ctrl+Z on Windows) exits.
-
-The non-interactive subcommands above stay the stable interface for tools: they never prompt, keep
-stdout parseable (`--json`) and report through exit codes. Agents and scripts should call those, not
-the interactive prompt.
+See [Command line](docs/guides/cli.md) for every subcommand and flag, the JSON contract and the
+interactive prompt: `we-extract` with no arguments opens a prompt (when stdin and stdout are a
+terminal) that uses the same commands, numbered wallpapers, and config-backed defaults. The
+subcommands stay the machine interface, so scripts and agents should call those instead.
 
 ## Use as an AI skill
 
@@ -91,6 +60,8 @@ an agent can run the whole flow with `--json`.
 | --- | --- |
 | [Getting started](docs/guides/getting-started.md) | Prerequisites, install, first run. |
 | [Usage](docs/guides/usage.md) | Copy, packed, convert and record modes; job behavior. |
+| [Command line](docs/guides/cli.md) | Subcommands, JSON output, exit codes, interactive prompt. |
+| [Build](docs/guides/build.md) | Run from source, or package a Windows executable. |
 | [Configuration](docs/reference/configuration.md) | Config file keys, scan cache, generated paths. |
 | [Architecture](docs/reference/architecture.md) | Folder layout, backend modules, request flow. |
 | [API](docs/reference/api.md) | Local HTTP endpoints and response shapes. |
